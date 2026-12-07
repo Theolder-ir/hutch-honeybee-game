@@ -1,0 +1,782 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <title>ماجراجویی هاچ زنبور عسل</title>
+    <style>
+      * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+      html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #1b1410;
+        font-family: Tahoma, sans-serif; color: #fff; touch-action: none; user-select: none; }
+      #wrap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+      canvas { display: block; width: 100%; height: 100%; }
+      #shoot { position: fixed; bottom: 22px; left: 22px; width: 92px; height: 92px; border-radius: 50%;
+        background: rgba(255,196,0,.85); color: #3a2a00; border: 3px solid #fff;
+        font: 700 22px Tahoma, sans-serif; display: none; align-items: center; justify-content: center;
+        z-index: 5; }
+      #shoot:active { transform: scale(.94); background: #fff0b0; }
+      .playing #shoot { display: flex; }
+    </style>
+  </head>
+  <body>
+    <div id="wrap"><canvas id="c"></canvas></div>
+    <button id="shoot" aria-label="نیش">نیش</button>
+    <div style="position:absolute;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none" aria-hidden="true">
+      <img id="img-hutch" src="hutch.png" alt="" />
+      <img id="img-wasp" src="wasp.png" alt="" />
+      <img id="img-meadow" src="meadow.jpg" alt="" />
+    </div>
+    <script>
+      (function () {
+        "use strict";
+        var cv = document.getElementById("c"), ctx = cv.getContext("2d");
+        var W = 960, H = 540; // logical size
+        var DPR = 1;
+        function resize() {
+          var vw = window.innerWidth, vh = window.innerHeight;
+          DPR = Math.min(2, window.devicePixelRatio || 1);
+          W = Math.round(vw); H = Math.round(vh);
+          cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+          cv.style.width = vw + "px"; cv.style.height = vh + "px";
+        }
+        window.addEventListener("resize", resize);
+        resize();
+
+        // ---------- assets ----------
+        var IMG = {};
+        ["hutch", "wasp", "meadow"].forEach(function (n) {
+          IMG[n] = document.getElementById("img-" + n);
+        });
+
+        // ---------- audio ----------
+        var AC = null;
+        function beep(f, d, type, vol) {
+          if (!AC) return;
+          try {
+            var o = AC.createOscillator(), g = AC.createGain();
+            o.type = type || "square"; o.frequency.value = f;
+            g.gain.value = (vol == null ? 0.07 : vol);
+            o.connect(g); g.connect(AC.destination);
+            var t = AC.currentTime;
+            g.gain.setValueAtTime(g.gain.value, t);
+            g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+            o.start(t); o.stop(t + d);
+          } catch (e) {}
+        }
+        function audioOn() {
+          if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
+          if (AC && AC.state === "suspended") AC.resume();
+        }
+
+        // ---------- input ----------
+        var keys = {}, touch = { on: false, x: 0, y: 0 }, shootHeld = false, tapped = [];
+        window.addEventListener("keydown", function (e) {
+          keys[e.code] = true; audioOn();
+          if (e.code === "Space" || e.code.indexOf("Arrow") === 0) e.preventDefault();
+          if ((e.code === "Space" || e.code === "Enter") && !e.repeat) pressAction();
+        });
+        window.addEventListener("keyup", function (e) { keys[e.code] = false; });
+        function cpos(e) {
+          var r = cv.getBoundingClientRect();
+          return { x: (e.clientX - r.left) * (W / r.width), y: (e.clientY - r.top) * (H / r.height) };
+        }
+        cv.addEventListener("pointerdown", function (e) {
+          audioOn(); e.preventDefault();
+          var p = cpos(e); touch.on = true; touch.x = p.x; touch.y = p.y;
+          tapped.push(p);
+          cv.setPointerCapture && cv.setPointerCapture(e.pointerId);
+        });
+        cv.addEventListener("pointermove", function (e) {
+          if (!touch.on) return; var p = cpos(e); touch.x = p.x; touch.y = p.y;
+        });
+        window.addEventListener("pointerup", function () { touch.on = false; });
+        var sb = document.getElementById("shoot");
+        sb.addEventListener("pointerdown", function (e) { e.preventDefault(); audioOn(); shootHeld = true; shoot(); });
+        sb.addEventListener("pointerup", function () { shootHeld = false; });
+        sb.addEventListener("pointerleave", function () { shootHeld = false; });
+
+        // ---------- state ----------
+        var S = { screen: "menu", score: 0, best: 0, hearts: 3, level: 0, t: 0 };
+        var LEVELS = [
+          { name: "کندوی ویران‌شده", friend: "هانی", tint: "rgba(120,70,20,.35)", dur: 60 },
+          { name: "دشت گل‌ها", friend: "تن‌تن", tint: "rgba(90,200,90,.18)", dur: 60 },
+          { name: "برکه‌ی بارانی", friend: "بونکیچی", tint: "rgba(60,110,190,.35)", dur: 60 },
+          { name: "جنگل تاریک", friend: "کاماکیچی و آیا", tint: "rgba(10,25,15,.55)", dur: 60 },
+          { name: "تپه‌ی زیبا", friend: "ملکه", tint: "rgba(255,170,90,.22)", dur: 70 }
+        ];
+        var player, bullets, enemies, pickups, rain, webs, ebullets, friend, boss, hearts2, scrollX, lvlT, msg;
+
+        function reset(levelIdx) {
+          S.level = levelIdx;
+          player = { x: W * 0.25, y: H * 0.5, vx: 0, vy: 0, r: 26, inv: 0, slow: 0, cool: 0 };
+          bullets = []; enemies = []; pickups = []; rain = []; webs = []; ebullets = []; hearts2 = [];
+          friend = null; boss = null; scrollX = 0; lvlT = 0; msg = null;
+          spawnT = 1; pickT = 0.5; levelStartScore = S.score;
+        }
+        function retry() {
+          S.score = levelStartScore; S.hearts = 3; reset(S.level);
+          S.screen = "play"; document.body.classList.add("playing");
+        }
+        var spawnT = 0, pickT = 0;
+
+        function shoot() {
+          if (S.screen !== "play" || player.cool > 0) return;
+          player.cool = 0.25;
+          bullets.push({ x: player.x + 26, y: player.y, vx: 620 });
+          beep(880, 0.07, "square", 0.05);
+        }
+
+        function pressAction() {
+          if (S.screen === "menu") startGame();
+          else if (S.screen === "intro") { S.screen = "play"; document.body.classList.add("playing"); }
+          else if (S.screen === "friends" || S.screen === "help") S.screen = "menu";
+          else if (S.screen === "levelup") nextLevel();
+          else if (S.screen === "over") retry();
+          else if (S.screen === "end") { S.screen = "menu"; document.body.classList.remove("playing"); }
+          else if (S.screen === "play") shoot();
+        }
+        function startGame() {
+          S.score = 0; S.hearts = 3; reset(0); S.screen = "intro";
+        }
+        function nextLevel() {
+          if (S.level + 1 >= LEVELS.length) { S.screen = "end"; document.body.classList.remove("playing"); return; }
+          reset(S.level + 1); S.screen = "play"; document.body.classList.add("playing");
+        }
+        function gameOver() {
+          if (S.score > S.best) S.best = S.score;
+          S.screen = "over"; document.body.classList.remove("playing");
+          beep(160, 0.5, "sawtooth", 0.08);
+        }
+
+        // ---------- helpers ----------
+        function rnd(a, b) { return a + Math.random() * (b - a); }
+        function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+        function btn(x, y, w, h, label, active) {
+          ctx.fillStyle = active ? "rgba(255,206,60,.95)" : "rgba(0,0,0,.55)";
+          ctx.strokeStyle = "#ffd75e"; ctx.lineWidth = 3;
+          roundRect(x, y, w, h, 16); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = active ? "#3a2a00" : "#fff";
+          ctx.font = "700 " + Math.round(h * 0.42) + "px Tahoma, sans-serif";
+          ctx.textAlign = "center"; ctx.textBaseline = "middle";
+          ctx.fillText(label, x + w / 2, y + h / 2 + 1);
+          return { x: x, y: y, w: w, h: h };
+        }
+        function roundRect(x, y, w, h, r) {
+          ctx.beginPath();
+          ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r);
+          ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r);
+          ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+        }
+        function hit(r, p) { return p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h; }
+        function wrapText(text, x, y, maxW, lh) {
+          var words = text.split(" "), line = "", lines = [];
+          for (var i = 0; i < words.length; i++) {
+            var test = line ? line + " " + words[i] : words[i];
+            if (ctx.measureText(test).width > maxW && line) { lines.push(line); line = words[i]; }
+            else line = test;
+          }
+          lines.push(line);
+          for (var j = 0; j < lines.length; j++) ctx.fillText(lines[j], x, y + j * lh);
+          return lines.length * lh;
+        }
+
+        // ---------- main loop ----------
+        var last = performance.now();
+        function frame(now) {
+          var dt = Math.min(0.05, (now - last) / 1000); last = now;
+          S.t += dt;
+          update(dt);
+          ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+          draw();
+          tapped.length = 0;
+          requestAnimationFrame(frame);
+        }
+        requestAnimationFrame(frame);
+
+        // placeholders replaced in later edits
+        function update(dt) { updateGame(dt); }
+        function draw() { drawGame(); }
+        var UI = []; // clickable regions from last draw
+        var levelStartScore = 0;
+        function handleTaps() {
+          for (var i = 0; i < tapped.length; i++) {
+            var p = tapped[i];
+            if (S.screen === "play") continue;
+            var used = false;
+            for (var j = 0; j < UI.length; j++) {
+              if (hit(UI[j], p)) { UI[j].fn(); used = true; beep(660, 0.08, "triangle", 0.08); break; }
+            }
+            if (!used && (S.screen === "intro" || S.screen === "levelup")) pressAction();
+          }
+        }
+
+        function hurt() {
+          if (player.inv > 0) return;
+          S.hearts--; player.inv = 1.6;
+          beep(200, 0.25, "sawtooth", 0.09);
+          if (S.hearts <= 0) gameOver();
+        }
+
+        function updateGame(dt) {
+          handleTaps();
+          if (S.screen !== "play") return;
+          var L = LEVELS[S.level], lv = S.level;
+          lvlT += dt;
+          var speed = 120 + lv * 25;
+          scrollX += speed * dt;
+
+          // --- player movement ---
+          var sp = player.slow > 0 ? 150 : 340;
+          player.slow = Math.max(0, player.slow - dt);
+          player.inv = Math.max(0, player.inv - dt);
+          player.cool = Math.max(0, player.cool - dt);
+          var dx = 0, dy = 0;
+          if (keys.ArrowLeft || keys.KeyA) dx -= 1;
+          if (keys.ArrowRight || keys.KeyD) dx += 1;
+          if (keys.ArrowUp || keys.KeyW) dy -= 1;
+          if (keys.ArrowDown || keys.KeyS) dy += 1;
+          if (dx || dy) {
+            var m = Math.hypot(dx, dy); player.x += dx / m * sp * dt; player.y += dy / m * sp * dt;
+          } else if (touch.on) {
+            var tx = touch.x, ty = touch.y - 30, ddx = tx - player.x, ddy = ty - player.y, d = Math.hypot(ddx, ddy);
+            if (d > 3) { var st = Math.min(d, sp * 1.4 * dt); player.x += ddx / d * st; player.y += ddy / d * st; }
+          }
+          player.x = Math.max(30, Math.min(W - 30, player.x));
+          player.y = Math.max(70, Math.min(H - 30, player.y));
+          if (shootHeld || keys.Space) shoot();
+
+          var bossLevel = lv === 4;
+          var travelling = bossLevel ? lvlT < 12 : lvlT < L.dur;
+
+          // --- spawning ---
+          if (travelling) {
+            spawnT -= dt;
+            if (spawnT <= 0) {
+              spawnT = Math.max(0.55, 1.6 - lv * 0.2) * rnd(0.7, 1.3);
+              enemies.push({ x: W + 50, y: rnd(90, H - 50), by: 0, ph: rnd(0, 6), amp: rnd(10, 50),
+                vx: -(170 + lv * 30 + rnd(0, 60)), stun: false, vy: 0, rot: 0 });
+              enemies[enemies.length - 1].by = enemies[enemies.length - 1].y;
+            }
+            pickT -= dt;
+            if (pickT <= 0) {
+              pickT = rnd(0.6, 1.2);
+              var gold = Math.random() < 0.14;
+              pickups.push({ x: W + 30, y: rnd(90, H - 40), gold: gold, ph: rnd(0, 6), hue: Math.floor(rnd(0, 5)) });
+            }
+            if (lv === 3 && Math.random() < dt * 0.7) webs.push({ x: W + 80, y: rnd(110, H - 80), r: rnd(45, 70) });
+          }
+          if (lv === 2) {
+            for (var k = 0; k < 3; k++) if (Math.random() < dt * 40) rain.push({ x: rnd(0, W + 200), y: -20, v: rnd(500, 750), big: false });
+            if (travelling && Math.random() < dt * 0.9) rain.push({ x: rnd(W * 0.15, W), y: -30, v: 260, big: true });
+          }
+
+          // --- boss ---
+          if (bossLevel && !travelling && !boss && !friend) {
+            boss = { x: W + 200, y: H / 2, hp: 30, max: 30, t: 0, fire: 2, hitT: 0, dead: false };
+            beep(110, 0.6, "sawtooth", 0.1);
+          }
+          if (boss) {
+            boss.t += dt; boss.hitT = Math.max(0, boss.hitT - dt);
+            if (boss.dead) {
+              boss.y += 260 * dt; boss.x += 60 * dt;
+              if (boss.y > H + 200) { boss = null; spawnFriend(); }
+            } else {
+              var bx = W * 0.78; boss.x += (bx - boss.x) * Math.min(1, dt * 1.5);
+              boss.y = H / 2 + Math.sin(boss.t * 1.1) * (H * 0.3);
+              boss.fire -= dt;
+              if (boss.fire <= 0) {
+                boss.fire = boss.hp < 12 ? 0.8 : 1.3;
+                var ax = player.x - boss.x, ay = player.y - boss.y, ad = Math.hypot(ax, ay) || 1;
+                for (var s = -1; s <= 1; s += (boss.hp < 15 ? 1 : 2)) {
+                  var ang = Math.atan2(ay, ax) + s * 0.2;
+                  ebullets.push({ x: boss.x - 60, y: boss.y + 20, vx: Math.cos(ang) * 330, vy: Math.sin(ang) * 330 });
+                }
+                beep(300, 0.1, "sawtooth", 0.05);
+              }
+              if (dist(player, boss) < 90) hurt();
+            }
+          }
+
+          // --- friend at end ---
+          if (!bossLevel && !travelling && !friend && enemies.length === 0) spawnFriend();
+          if (friend) {
+            friend.t += dt;
+            friend.x += (W * 0.72 - friend.x) * Math.min(1, dt * 2);
+            if (!friend.saved) {
+              if (dist(player, friend) < 70) {
+                friend.saved = true; friend.t = 0;
+                S.score += 100; beep(523, 0.12, "triangle", 0.1);
+                setTimeout(function () { beep(659, 0.12, "triangle", 0.1); }, 120);
+                setTimeout(function () { beep(784, 0.2, "triangle", 0.1); }, 240);
+              }
+            } else {
+              if (lv === 4 && Math.random() < dt * 8) hearts2.push({ x: friend.x + rnd(-60, 60), y: friend.y, v: rnd(40, 90), t: 0 });
+              if (friend.t > (lv === 4 ? 4 : 3)) {
+                if (lv === 4) { if (S.score > S.best) S.best = S.score; S.screen = "end"; document.body.classList.remove("playing"); }
+                else S.screen = "levelup";
+              }
+            }
+          }
+
+          // --- bullets ---
+          for (var i = bullets.length - 1; i >= 0; i--) {
+            var b = bullets[i]; b.x += b.vx * dt;
+            var gone = b.x > W + 20;
+            for (var j = 0; j < enemies.length && !gone; j++) {
+              var e = enemies[j];
+              if (!e.stun && Math.abs(e.x - b.x) < 34 && Math.abs(e.y - b.y) < 26) {
+                e.stun = true; e.vy = -120; gone = true; S.score += 25; beep(520, 0.1, "square", 0.06);
+              }
+            }
+            if (!gone && boss && !boss.dead && Math.abs(boss.x - b.x) < 90 && Math.abs(boss.y - b.y) < 70) {
+              gone = true; boss.hp--; boss.hitT = 0.12; beep(420, 0.06, "square", 0.05);
+              if (boss.hp <= 0) { boss.dead = true; S.score += 500; beep(880, 0.4, "triangle", 0.1); ebullets.length = 0; }
+            }
+            if (gone) bullets.splice(i, 1);
+          }
+          for (i = ebullets.length - 1; i >= 0; i--) {
+            var q = ebullets[i]; q.x += q.vx * dt; q.y += q.vy * dt;
+            if (Math.abs(q.x - player.x) < 22 && Math.abs(q.y - player.y) < 18) { hurt(); ebullets.splice(i, 1); continue; }
+            if (q.x < -30 || q.x > W + 30 || q.y < -30 || q.y > H + 30) ebullets.splice(i, 1);
+          }
+
+          // --- enemies ---
+          for (i = enemies.length - 1; i >= 0; i--) {
+            var en = enemies[i];
+            if (en.stun) { en.vy += 600 * dt; en.y += en.vy * dt; en.x -= speed * dt; en.rot += 6 * dt; }
+            else {
+              en.x += en.vx * dt; en.ph += dt * 3; en.y = en.by + Math.sin(en.ph) * en.amp;
+              if (Math.abs(en.x - player.x) < 38 && Math.abs(en.y - player.y) < 28) { hurt(); en.stun = true; en.vy = -80; }
+            }
+            if (en.x < -80 || en.y > H + 80) enemies.splice(i, 1);
+          }
+
+          // --- pickups ---
+          for (i = pickups.length - 1; i >= 0; i--) {
+            var pk = pickups[i]; pk.x -= speed * dt; pk.ph += dt * 3;
+            if (dist(pk, player) < 40) {
+              S.score += pk.gold ? 50 : 10; pickups.splice(i, 1);
+              beep(pk.gold ? 1046 : 760, 0.1, "triangle", 0.07); continue;
+            }
+            if (pk.x < -40) pickups.splice(i, 1);
+          }
+
+          // --- rain & webs ---
+          for (i = rain.length - 1; i >= 0; i--) {
+            var r = rain[i]; r.y += r.v * dt; r.x -= (r.big ? speed : 120) * dt;
+            if (r.big && Math.abs(r.x - player.x) < 22 && Math.abs(r.y - player.y) < 26) { hurt(); rain.splice(i, 1); continue; }
+            if (r.y > H + 20) rain.splice(i, 1);
+          }
+          for (i = webs.length - 1; i >= 0; i--) {
+            var wb = webs[i]; wb.x -= speed * dt;
+            if (dist(wb, player) < wb.r) player.slow = 0.4;
+            if (wb.x < -100) webs.splice(i, 1);
+          }
+          for (i = hearts2.length - 1; i >= 0; i--) {
+            hearts2[i].y -= hearts2[i].v * dt; hearts2[i].t += dt;
+            if (hearts2[i].t > 3) hearts2.splice(i, 1);
+          }
+        }
+
+        var THANKS = [
+          "ممنونم هاچ! تو خیلی شجاعی!",
+          "مرسی هاچ! با هم دوستیم!",
+          "هاچ، نجاتم دادی! ممنون!",
+          "ممنون هاچ! مادرت روی تپه منتظرت است!",
+          "پسرم هاچ! بالاخره پیدایت کردم!"
+        ];
+        function spawnFriend() {
+          friend = { x: W + 80, y: H * 0.5, t: 0, saved: false, who: S.level };
+          if (S.level === 4) friend.saved = true;
+        }
+
+        // ---------- drawing: world ----------
+        function drawBg(lv, sx) {
+          var im = IMG.meadow;
+          if (im.complete && im.naturalWidth) {
+            var s = H / im.naturalHeight, iw = im.naturalWidth * s;
+            var off = -((sx * 0.5) % iw);
+            for (var x = off; x < W; x += iw) ctx.drawImage(im, x, 0, iw + 1, H);
+          } else {
+            var g = ctx.createLinearGradient(0, 0, 0, H);
+            g.addColorStop(0, "#8fd3ff"); g.addColorStop(1, "#7cc56b");
+            ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+          }
+          if (lv != null) {
+            ctx.fillStyle = LEVELS[lv].tint; ctx.fillRect(0, 0, W, H);
+            if (lv === 3) {
+              var v = ctx.createRadialGradient(W / 2, H / 2, H * 0.2, W / 2, H / 2, W * 0.75);
+              v.addColorStop(0, "rgba(0,0,0,0)"); v.addColorStop(1, "rgba(0,0,0,.7)");
+              ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
+            }
+          }
+        }
+        function drawImgH(im, x, y, h, rot) {
+          var w = im.naturalWidth ? h * im.naturalWidth / im.naturalHeight : h;
+          ctx.save(); ctx.translate(x, y); if (rot) ctx.rotate(rot);
+          if (im.complete && im.naturalWidth) ctx.drawImage(im, -w / 2, -h / 2, w, h);
+          else { ctx.fillStyle = "#fc0"; ctx.beginPath(); ctx.arc(0, 0, h / 2, 0, 7); ctx.fill(); }
+          ctx.restore();
+        }
+        function circ(x, y, r, c) { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); }
+        function ell(x, y, rx, ry, c, rot) { ctx.fillStyle = c; ctx.beginPath(); ctx.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2); ctx.fill(); }
+
+        // a simple bee facing left; s = scale (1 ≈ 40px)
+        function drawBee(x, y, s, body, extra) {
+          ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+          var flap = Math.sin(S.t * 30) * 0.3;
+          ell(4, -16, 12, 7, "rgba(220,240,255,.85)", -0.6 + flap);
+          ell(12, -14, 10, 6, "rgba(220,240,255,.7)", -0.3 + flap);
+          ell(6, 0, 20, 14, body || "#ffc928");
+          ctx.fillStyle = "#3a2a10";
+          ctx.fillRect(4, -13, 5, 26); ctx.fillRect(14, -11, 4, 22);
+          ell(26, 0, 4, 3, "#3a2a10");
+          circ(-14, -3, 11, body || "#ffc928");
+          circ(-18, -6, 3.2, "#222"); circ(-19, -7, 1.1, "#fff");
+          ctx.strokeStyle = "#3a2a10"; ctx.lineWidth = 2; ctx.beginPath();
+          ctx.moveTo(-15, -13); ctx.quadraticCurveTo(-20, -24, -26, -24);
+          ctx.moveTo(-10, -13); ctx.quadraticCurveTo(-10, -25, -15, -27); ctx.stroke();
+          circ(-18, 3, 2.2, "rgba(255,120,120,.6)");
+          if (extra === "crown") {
+            ctx.fillStyle = "#ffd700"; ctx.strokeStyle = "#b8860b"; ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.moveTo(-24, -12); ctx.lineTo(-24, -26); ctx.lineTo(-19, -19); ctx.lineTo(-14, -30);
+            ctx.lineTo(-9, -19); ctx.lineTo(-4, -26); ctx.lineTo(-4, -12); ctx.closePath(); ctx.fill(); ctx.stroke();
+            circ(-14, -22, 2, "#e0245e");
+          } else if (extra === "bow") {
+            ell(-8, -14, 5, 3, "#ff6fa8", 0.5); ell(-16, -14, 5, 3, "#ff6fa8", -0.5); circ(-12, -14, 2, "#e0457f");
+          } else if (extra === "apron") {
+            ell(4, 6, 9, 8, "#fff7e0");
+          }
+          ctx.restore();
+        }
+        function drawLadybug(x, y, s) {
+          ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+          circ(-16, 2, 9, "#222");
+          circ(2, 0, 18, "#e8322b");
+          ctx.strokeStyle = "#222"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(-12, -14); ctx.lineTo(16, 14); ctx.stroke();
+          [[-2, -8], [10, -4], [-6, 8], [6, 10], [14, 4]].forEach(function (d) { circ(d[0], d[1], 3.2, "#222"); });
+          circ(-20, -1, 2.4, "#fff"); circ(-21, -1, 1.2, "#000");
+          ctx.restore();
+        }
+        function drawMantis(x, y, s) {
+          ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+          ctx.strokeStyle = "#3e9a3a"; ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.moveTo(-6, 4); ctx.lineTo(-18, -6); ctx.lineTo(-24, 8);
+          ctx.moveTo(10, 10); ctx.lineTo(4, 24); ctx.moveTo(20, 10); ctx.lineTo(26, 24); ctx.stroke();
+          ell(14, 6, 18, 7, "#5cc251", 0.15);
+          ell(-6, -4, 8, 5, "#5cc251", -0.8);
+          ctx.fillStyle = "#6fd462"; ctx.beginPath(); ctx.moveTo(-20, -22); ctx.lineTo(-6, -16); ctx.lineTo(-14, -6); ctx.closePath(); ctx.fill();
+          circ(-18, -20, 3.5, "#2b6b26"); circ(-8, -16, 3.5, "#2b6b26");
+          ctx.restore();
+        }
+        function drawDragonfly(x, y, s) {
+          ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+          var f = Math.sin(S.t * 28) * 0.25;
+          ell(-2, -10, 18, 5, "rgba(200,235,255,.8)", -0.3 + f); ell(8, -10, 16, 5, "rgba(200,235,255,.7)", 0.3 - f);
+          ell(-2, 10, 18, 5, "rgba(200,235,255,.6)", 0.3 - f); ell(8, 10, 16, 5, "rgba(200,235,255,.5)", -0.3 + f);
+          ell(16, 0, 22, 3.5, "#2b7fd4"); ell(-6, 0, 8, 6, "#2b7fd4");
+          circ(-16, -3, 5, "#4fb3ff"); circ(-16, 4, 5, "#4fb3ff"); circ(-18, -3, 2, "#123"); circ(-18, 4, 2, "#123");
+          ctx.restore();
+        }
+        function drawFriend(id, x, y, s) {
+          if (id === "hanee") drawBee(x, y, s, "#ffb347", "apron");
+          else if (id === "tenten") drawLadybug(x, y, s);
+          else if (id === "bunkichi") drawDragonfly(x, y, s);
+          else if (id === "kama") drawMantis(x, y, s);
+          else if (id === "aya") drawBee(x, y, s * 0.8, "#ffd95a", "bow");
+          else if (id === "queen") drawBee(x, y, s * 1.4, "#ffcc33", "crown");
+        }
+        var LV_FRIENDS = [["hanee"], ["tenten"], ["bunkichi"], ["kama", "aya"], ["queen"]];
+        function drawHeart(x, y, s, c) {
+          ctx.save(); ctx.translate(x, y); ctx.scale(s, s); ctx.fillStyle = c;
+          ctx.beginPath(); ctx.moveTo(0, 6); ctx.bezierCurveTo(-12, -2, -8, -12, 0, -6);
+          ctx.bezierCurveTo(8, -12, 12, -2, 0, 6); ctx.fill(); ctx.restore();
+        }
+        function bubble(x, y, text) {
+          ctx.font = "700 17px Tahoma, sans-serif";
+          var w = ctx.measureText(text).width + 30, h = 40;
+          x = Math.max(w / 2 + 8, Math.min(W - w / 2 - 8, x));
+          ctx.fillStyle = "#fff"; ctx.strokeStyle = "#e0a800"; ctx.lineWidth = 2;
+          roundRect(x - w / 2, y - h, w, h, 14); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = "#3a2a00"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+          ctx.fillText(text, x, y - h / 2 + 1);
+        }
+
+        function drawWorld() {
+          var lv = S.level;
+          drawBg(lv, scrollX);
+          // webs
+          webs.forEach(function (w) {
+            ctx.save(); ctx.translate(w.x, w.y); ctx.strokeStyle = "rgba(235,235,245,.7)"; ctx.lineWidth = 1.3;
+            for (var a = 0; a < 8; a++) { ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(a * 0.785) * w.r, Math.sin(a * 0.785) * w.r); ctx.stroke(); }
+            for (var r = w.r / 4; r <= w.r; r += w.r / 4) {
+              ctx.beginPath();
+              for (a = 0; a <= 8; a++) { var px = Math.cos(a * 0.785) * r, py = Math.sin(a * 0.785) * r; a ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }
+              ctx.stroke();
+            }
+            circ(0, -w.r * 0.2, 6, "#222"); ctx.restore();
+          });
+          // pickups
+          pickups.forEach(function (p) {
+            var bob = Math.sin(p.ph) * 4;
+            if (p.gold) {
+              ctx.save(); ctx.translate(p.x, p.y + bob);
+              ctx.fillStyle = "rgba(255,215,0,.3)"; ctx.beginPath(); ctx.arc(0, 0, 24 + Math.sin(p.ph * 2) * 3, 0, 7); ctx.fill();
+              ctx.fillStyle = "#f5a400"; ctx.beginPath();
+              for (var i = 0; i < 6; i++) ctx.lineTo(Math.cos(i * 1.047) * 15, Math.sin(i * 1.047) * 15);
+              ctx.fill(); circ(-4, -4, 4, "#ffe58a"); ctx.restore();
+            } else {
+              var cols = ["#ff6fa8", "#ffffff", "#c58bff", "#ff8a3d", "#ff4d6d"];
+              for (var k = 0; k < 5; k++) circ(p.x + Math.cos(k * 1.256 + p.ph * 0.3) * 9, p.y + bob + Math.sin(k * 1.256 + p.ph * 0.3) * 9, 7, cols[p.hue]);
+              circ(p.x, p.y + bob, 6, "#ffd12a");
+            }
+          });
+          // friend
+          if (friend) {
+            var ids = LV_FRIENDS[friend.who], fy = friend.y + Math.sin(friend.t * 2) * 6;
+            ids.forEach(function (id, i) { drawFriend(id, friend.x + i * 50 - (ids.length - 1) * 25, fy + i * 18, 1.3); });
+            if (!friend.saved) {
+              ctx.strokeStyle = "#7a5a2a"; ctx.lineWidth = 4;
+              var cw = 60 + ids.length * 40;
+              roundRect(friend.x - cw / 2, fy - 50, cw, 100, 10); ctx.stroke();
+              for (var bx = friend.x - cw / 2 + 15; bx < friend.x + cw / 2; bx += 15) { ctx.beginPath(); ctx.moveTo(bx, fy - 50); ctx.lineTo(bx, fy + 50); ctx.stroke(); }
+              if (Math.sin(S.t * 6) > -0.3) bubble(friend.x, fy - 60, "کمک! هاچ نجاتم بده!");
+            } else {
+              bubble(friend.x, fy - 60, THANKS[friend.who]);
+            }
+          }
+          hearts2.forEach(function (h) { ctx.globalAlpha = Math.max(0, 1 - h.t / 3); drawHeart(h.x + Math.sin(h.t * 3) * 10, h.y, 1.4, "#ff4d7d"); ctx.globalAlpha = 1; });
+          // enemies
+          enemies.forEach(function (e) { drawImgH(IMG.wasp, e.x, e.y, 56, e.stun ? e.rot : 0); if (e.stun) circ(e.x, e.y - 34, 0, "#fff"); });
+          if (boss) {
+            ctx.save(); if (boss.hitT > 0) ctx.globalAlpha = 0.6;
+            drawImgH(IMG.wasp, boss.x, boss.y, Math.min(190, H * 0.38), boss.dead ? boss.t * 3 : Math.sin(boss.t * 4) * 0.05);
+            ctx.restore();
+          }
+          // player
+          if (!(player.inv > 0 && Math.floor(player.inv * 12) % 2 === 0)) {
+            drawImgH(IMG.hutch, player.x, player.y + Math.sin(S.t * 6) * 3, 64);
+          }
+          if (player.slow > 0) { ctx.strokeStyle = "rgba(255,255,255,.6)"; ctx.beginPath(); ctx.arc(player.x, player.y, 36, 0, 7); ctx.stroke(); }
+          // bullets
+          ctx.fillStyle = "#fff6c0";
+          bullets.forEach(function (b) {
+            ctx.beginPath(); ctx.moveTo(b.x + 12, b.y); ctx.lineTo(b.x - 8, b.y - 4); ctx.lineTo(b.x - 8, b.y + 4); ctx.closePath(); ctx.fill();
+          });
+          ctx.fillStyle = "#d62828";
+          ebullets.forEach(function (q) {
+            var a = Math.atan2(q.vy, q.vx);
+            ctx.save(); ctx.translate(q.x, q.y); ctx.rotate(a);
+            ctx.beginPath(); ctx.moveTo(12, 0); ctx.lineTo(-8, -5); ctx.lineTo(-8, 5); ctx.closePath(); ctx.fill(); ctx.restore();
+          });
+          // rain
+          ctx.strokeStyle = "rgba(190,220,255,.6)"; ctx.lineWidth = 1.5; ctx.beginPath();
+          rain.forEach(function (r) { if (!r.big) { ctx.moveTo(r.x, r.y); ctx.lineTo(r.x - 4, r.y + 14); } });
+          ctx.stroke();
+          rain.forEach(function (r) {
+            if (!r.big) return;
+            ctx.fillStyle = "rgba(120,180,255,.85)"; ctx.beginPath();
+            ctx.moveTo(r.x, r.y - 18); ctx.quadraticCurveTo(r.x + 12, r.y + 2, r.x, r.y + 10);
+            ctx.quadraticCurveTo(r.x - 12, r.y + 2, r.x, r.y - 18); ctx.fill();
+          });
+          drawHUD();
+        }
+
+        function drawHUD() {
+          var L = LEVELS[S.level];
+          ctx.fillStyle = "rgba(0,0,0,.45)"; ctx.fillRect(0, 0, W, 58);
+          ctx.textBaseline = "middle"; ctx.font = "700 18px Tahoma, sans-serif";
+          ctx.fillStyle = "#ffd75e"; ctx.textAlign = "right";
+          ctx.fillText("امتیاز: " + S.score, W - 14, 22);
+          for (var i = 0; i < 3; i++) drawHeart(18 + i * 30, 22, 1.6, i < S.hearts ? "#ff3b5c" : "rgba(255,255,255,.25)");
+          ctx.fillStyle = "#fff"; ctx.textAlign = "center";
+          ctx.fillText("مرحله‌ی " + (S.level + 1) + ": " + L.name, W / 2, 22);
+          // progress
+          var pw = Math.min(360, W * 0.5), px = (W - pw) / 2, py = 42;
+          ctx.fillStyle = "rgba(255,255,255,.25)"; roundRect(px, py, pw, 8, 4); ctx.fill();
+          var prog = S.level === 4 ? Math.min(1, lvlT / 12) : Math.min(1, lvlT / L.dur);
+          // RTL progress fills right-to-left
+          ctx.fillStyle = "#ffc928"; roundRect(px + pw * (1 - prog), py, pw * prog, 8, 4); ctx.fill();
+          if (boss && !boss.dead) {
+            var bw = Math.min(300, W * 0.6), bxp = (W - bw) / 2;
+            ctx.fillStyle = "rgba(0,0,0,.55)"; roundRect(bxp - 4, 66, bw + 8, 30, 8); ctx.fill();
+            ctx.fillStyle = "#555"; ctx.fillRect(bxp, 82, bw, 8);
+            ctx.fillStyle = "#e0245e"; ctx.fillRect(bxp, 82, bw * boss.hp / boss.max, 8);
+            ctx.fillStyle = "#fff"; ctx.font = "700 12px Tahoma, sans-serif"; ctx.fillText("رئیس زنبورهای سرخ", W / 2, 73);
+          }
+        }
+
+        // ---------- drawing: screens ----------
+        function uiBtn(x, y, w, h, label, fn, hot) { var r = btn(x, y, w, h, label, hot); r.fn = fn; UI.push(r); }
+        function panel(w, h) {
+          w = Math.min(w, W - 24); h = Math.min(h, H - 24);
+          var x = (W - w) / 2, y = (H - h) / 2;
+          ctx.fillStyle = "rgba(30,18,5,.78)"; ctx.strokeStyle = "#ffd75e"; ctx.lineWidth = 3;
+          roundRect(x, y, w, h, 22); ctx.fill(); ctx.stroke();
+          return { x: x, y: y, w: w, h: h };
+        }
+        function title(text, y, size, col) {
+          ctx.font = "700 " + size + "px Tahoma, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+          ctx.lineWidth = 5; ctx.strokeStyle = "rgba(60,30,0,.8)"; ctx.strokeText(text, W / 2, y);
+          ctx.fillStyle = col || "#ffd23f"; ctx.fillText(text, W / 2, y);
+        }
+        function fit(n) { return Math.max(14, Math.min(n, W / 22)); }
+
+        var GALLERY = [
+          { id: "hutch", name: "هاچ", line: "قهرمان مهربان و شجاع" },
+          { id: "queen", name: "ملکه‌ی زنبورها", line: "مادر هاچ" },
+          { id: "aya", name: "آیا", line: "خواهر کوچک هاچ" },
+          { id: "hanee", name: "هانی", line: "زنبوری که از تخم هاچ مراقبت کرد" },
+          { id: "tenten", name: "تن‌تن", line: "کفشدوزک کوچولو" },
+          { id: "kama", name: "کاماکیچی", line: "آخوندک" },
+          { id: "bunkichi", name: "بونکیچی", line: "سنجاقک" },
+          { id: "wasp", name: "زنبورهای سرخ", line: "دشمنان کندو" }
+        ];
+
+        function drawMenu() {
+          drawBg(null, S.t * 60);
+          ctx.fillStyle = "rgba(0,0,0,.25)"; ctx.fillRect(0, 0, W, H);
+          title("ماجراجویی هاچ", H * 0.16, fit(52));
+          title("زنبور عسل", H * 0.16 + fit(52) * 1.05, fit(34), "#fff");
+          drawImgH(IMG.hutch, W / 2, H * 0.44, Math.min(110, H * 0.18), Math.sin(S.t * 2) * 0.08);
+          var bw = Math.min(280, W * 0.7), bh = Math.min(56, H * 0.09), bx = (W - bw) / 2, by = H * 0.56;
+          uiBtn(bx, by, bw, bh, "شروع بازی", startGame, true);
+          uiBtn(bx, by + bh * 1.25, bw, bh, "دوستان هاچ", function () { S.screen = "friends"; });
+          uiBtn(bx, by + bh * 2.5, bw, bh, "راهنما", function () { S.screen = "help"; });
+        }
+
+        function drawFriends() {
+          drawBg(null, S.t * 30);
+          var p = panel(900, 600);
+          title("دوستان هاچ", p.y + 34, fit(30));
+          var cols = W > H ? 4 : 2, rows = 8 / cols;
+          var gx = p.x + 14, gy = p.y + 64, cw = (p.w - 28) / cols, ch = (p.h - 140) / rows;
+          GALLERY.forEach(function (g, i) {
+            var c = cols - 1 - (i % cols), r = Math.floor(i / cols); // RTL order
+            var x = gx + c * cw, y = gy + r * ch;
+            ctx.fillStyle = "rgba(255,230,150,.12)"; roundRect(x + 5, y + 5, cw - 10, ch - 10, 14); ctx.fill();
+            var icy = y + ch * 0.38, sz = Math.min(ch * 0.42, 64);
+            if (g.id === "hutch") drawImgH(IMG.hutch, x + cw / 2, icy, sz);
+            else if (g.id === "wasp") drawImgH(IMG.wasp, x + cw / 2, icy, sz);
+            else drawFriend(g.id, x + cw / 2, icy, sz / 48);
+            ctx.textAlign = "center"; ctx.textBaseline = "middle";
+            ctx.fillStyle = "#ffd75e"; ctx.font = "700 " + Math.max(13, Math.min(17, cw / 9)) + "px Tahoma, sans-serif";
+            ctx.fillText(g.name, x + cw / 2, y + ch * 0.72);
+            ctx.fillStyle = "#fff"; ctx.font = Math.max(12, Math.min(14, cw / 12)) + "px Tahoma, sans-serif";
+            wrapText(g.line, x + cw / 2, y + ch * 0.86, cw - 20, 16);
+          });
+          var bw = Math.min(200, p.w * 0.5);
+          uiBtn((W - bw) / 2, p.y + p.h - 62, bw, 48, "بازگشت", function () { S.screen = "menu"; });
+        }
+
+        function drawHelp() {
+          drawBg(null, S.t * 30);
+          var p = panel(640, 470);
+          title("راهنما", p.y + 40, fit(30));
+          var lines = [
+            "حرکت: انگشتت را روی صفحه بکش، هاچ دنبالش می‌آید",
+            "یا با کلیدهای جهت‌نما / WASD حرکت کن",
+            "نیش: دکمه‌ی گرد «نیش» یا کلید Space",
+            "گل و شهد: ۱۰ امتیاز   •   عسل طلایی: ۵۰",
+            "گیج‌کردن زنبور سرخ با نیش: ۲۵ امتیاز",
+            "برخورد با دشمن یک قلب کم می‌کند",
+            "آخر هر مرحله دوستت را لمس کن تا نجات پیدا کند"
+          ];
+          ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+          ctx.font = Math.max(13, Math.min(17, p.w / 32)) + "px Tahoma, sans-serif";
+          var y = p.y + 90;
+          lines.forEach(function (l) { y += wrapText(l, W / 2, y, p.w - 40, 22) + 12; });
+          var bw = Math.min(200, p.w * 0.5);
+          uiBtn((W - bw) / 2, p.y + p.h - 64, bw, 48, "بازگشت", function () { S.screen = "menu"; });
+        }
+
+        function beginPlay() { S.screen = "play"; document.body.classList.add("playing"); }
+        function toMenu() { S.screen = "menu"; document.body.classList.remove("playing"); }
+
+        function drawIntro() {
+          drawBg(0, S.t * 20);
+          var p = panel(680, 420);
+          title("داستان", p.y + 40, fit(30));
+          drawImgH(IMG.hutch, W / 2 + Math.sin(S.t * 2) * 30, p.y + 100, 56);
+          ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+          var fs = Math.max(14, Math.min(19, p.w / 30));
+          ctx.font = fs + "px Tahoma, sans-serif";
+          wrapText("هاچ پسر ملکه‌ی زنبورهاست. زنبورهای سرخ به کندو حمله کردند و هاچ از مادرش جدا شد. حالا باید از دشت و برکه و جنگل بگذرد، به دوستانش کمک کند و مادرش را پیدا کند.",
+            W / 2, p.y + 150, p.w - 50, fs * 1.8);
+          var bw = Math.min(220, p.w * 0.6);
+          uiBtn((W - bw) / 2, p.y + p.h - 66, bw, 50, "بزن بریم!", beginPlay, true);
+        }
+
+        function drawLevelUp() {
+          drawWorld();
+          var p = panel(520, 320);
+          title("مرحله کامل شد!", p.y + 44, fit(30));
+          var ids = LV_FRIENDS[S.level];
+          ids.forEach(function (id, i) { drawFriend(id, W / 2 + (i - (ids.length - 1) / 2) * 70, p.y + 110, 1.2); });
+          ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.font = "17px Tahoma, sans-serif";
+          ctx.fillText(LEVELS[S.level].friend + " نجات پیدا کرد!", W / 2, p.y + 165);
+          ctx.fillStyle = "#ffd75e"; ctx.fillText("امتیاز: " + S.score, W / 2, p.y + 197);
+          var bw = Math.min(220, p.w * 0.6);
+          uiBtn((W - bw) / 2, p.y + p.h - 70, bw, 50, "مرحله‌ی بعد: " + LEVELS[S.level + 1].name, nextLevel, true);
+        }
+
+        function drawOver() {
+          drawWorld();
+          ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fillRect(0, 0, W, H);
+          var p = panel(480, 340);
+          title("بازی تمام شد", p.y + 46, fit(32), "#ff8a8a");
+          ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.font = "700 20px Tahoma, sans-serif";
+          ctx.fillText("امتیاز: " + S.score, W / 2, p.y + 110);
+          ctx.fillStyle = "#ffd75e"; ctx.font = "17px Tahoma, sans-serif";
+          ctx.fillText("بهترین امتیاز این دور: " + S.best, W / 2, p.y + 145);
+          var bw = Math.min(220, p.w * 0.6);
+          uiBtn((W - bw) / 2, p.y + p.h - 130, bw, 50, "دوباره بازی", retry, true);
+          uiBtn((W - bw) / 2, p.y + p.h - 68, bw, 50, "منوی اصلی", toMenu);
+        }
+
+        var endHearts = [];
+        function drawEnd() {
+          drawBg(4, S.t * 15);
+          ctx.fillStyle = "rgba(255,200,120,.15)"; ctx.fillRect(0, 0, W, H);
+          if (Math.random() < 0.25) endHearts.push({ x: Math.random() * W, y: H + 20, v: 40 + Math.random() * 60, t: 0 });
+          for (var i = endHearts.length - 1; i >= 0; i--) {
+            var h = endHearts[i]; h.y -= h.v / 60; h.t += 1 / 60;
+            drawHeart(h.x + Math.sin(h.t * 2) * 12, h.y, 1.6, "rgba(255,77,125,.75)");
+            if (h.y < -20) endHearts.splice(i, 1);
+          }
+          var cy = H * 0.32, s = Math.min(1.6, H / 330);
+          drawFriend("queen", W / 2 - 50 * s, cy, s);
+          ctx.save(); ctx.translate(W / 2 + 60 * s, cy + 10); ctx.scale(-1, 1);
+          drawImgH(IMG.hutch, 0, 0, 60 * s); ctx.restore();
+          drawHeart(W / 2, cy - 50 * s + Math.sin(S.t * 3) * 5, 1.8, "#ff3b5c");
+          title("پیروزی!", H * 0.1, fit(40));
+          ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+          var fs = Math.max(15, Math.min(21, W / 32)); ctx.font = "700 " + fs + "px Tahoma, sans-serif";
+          ctx.fillStyle = "rgba(30,18,5,.7)"; roundRect(Math.max(10, W / 2 - 320), H * 0.5, Math.min(640, W - 20), fs * 4.6, 16); ctx.fill();
+          ctx.fillStyle = "#fff";
+          wrapText("هاچ بالاخره مادرش را پیدا کرد! کندوی جدید روی تپه‌ی زیبا ساخته شد.", W / 2, H * 0.5 + fs * 1.3, Math.min(600, W - 50), fs * 1.7);
+          ctx.fillStyle = "#ffd75e"; ctx.font = "700 19px Tahoma, sans-serif";
+          ctx.fillText("امتیاز نهایی: " + S.score + "   •   بهترین: " + S.best, W / 2, H * 0.5 + fs * 5.6);
+          var bw = Math.min(220, W * 0.6);
+          uiBtn((W - bw) / 2, H - 80, bw, 52, "منوی اصلی", toMenu, true);
+        }
+
+        function drawGame() {
+          UI = [];
+          ctx.direction = "rtl";
+          ctx.clearRect(0, 0, W, H);
+          switch (S.screen) {
+            case "menu": drawMenu(); break;
+            case "friends": drawFriends(); break;
+            case "help": drawHelp(); break;
+            case "intro": drawIntro(); break;
+            case "play": drawWorld(); break;
+            case "levelup": drawLevelUp(); break;
+            case "over": drawOver(); break;
+            case "end": drawEnd(); break;
+          }
+        }
+      })();
+    </script>
+  </body>
+</html>
