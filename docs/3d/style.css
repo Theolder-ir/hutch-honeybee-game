@@ -1,0 +1,55 @@
+/* ===== استایل کلی بازی ===== */
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #8fd3ff;
+  font-family: Tahoma, "Vazirmatn", sans-serif; touch-action: none; user-select: none; }
+#game { position: fixed; inset: 0; }
+canvas { display: block; }
+
+/* ===== HUD ===== */
+#hud { position: fixed; top: 10px; left: 0; right: 0; display: flex; gap: 8px;
+  justify-content: center; flex-wrap: wrap; pointer-events: none; z-index: 5; }
+.pill { background: rgba(255,255,255,.88); border-radius: 999px; padding: 6px 14px;
+  font-size: 15px; color: #3b2a00; box-shadow: 0 2px 8px rgba(0,0,0,.15);
+  display: flex; align-items: center; gap: 6px; }
+.hex { width: 16px; height: 18px; background: #ffc400;
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); }
+
+/* ===== حباب گفتگو ===== */
+#bubble { position: fixed; z-index: 6; background: #fff; color: #222; padding: 6px 12px;
+  border-radius: 14px; font-weight: bold; transform: translate(-50%, -100%);
+  pointer-events: none; opacity: 0; transition: opacity .15s; box-shadow: 0 2px 6px rgba(0,0,0,.2); }
+#bubble.show { opacity: 1; }
+
+/* ===== فلاش آسیب ===== */
+#flash { position: fixed; inset: 0; background: rgba(255,0,0,.35); opacity: 0;
+  pointer-events: none; transition: opacity .25s; z-index: 4; }
+#flash.on { opacity: 1; transition: none; }
+
+/* ===== جوی‌استیک لمسی (پایین چپ) ===== */
+#joystick { position: fixed; left: 24px; bottom: 24px; width: 130px; height: 130px;
+  border-radius: 50%; background: rgba(255,255,255,.25); border: 2px solid rgba(255,255,255,.6); z-index: 5; }
+#stick { position: absolute; left: 40px; top: 40px; width: 50px; height: 50px; border-radius: 50%;
+  background: rgba(255,255,255,.85); }
+
+/* ===== دکمه‌ی بزرگ زرد نیش (پایین راست) ===== */
+#stingBtn { position: fixed; right: 24px; bottom: 28px; width: 110px; height: 110px; border-radius: 50%;
+  border: 4px solid #3b2a00; background: radial-gradient(circle at 35% 30%, #fff59d, #ffc400 60%, #e09b00);
+  font: bold 24px Tahoma, sans-serif; color: #3b2a00; z-index: 5; overflow: hidden;
+  box-shadow: 0 6px 0 #a06d00, 0 8px 16px rgba(0,0,0,.3); }
+#stingBtn:active { transform: translateY(4px); box-shadow: 0 2px 0 #a06d00; }
+#cool { position: absolute; left: 0; right: 0; bottom: 0; height: 0%; background: rgba(0,0,0,.35); }
+
+/* ===== صفحه‌ی شروع / پایان ===== */
+#overlay { position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+  background: rgba(0,0,0,.45); z-index: 10; }
+#overlay.show { display: flex; }
+.card { background: #fffbe6; border: 4px solid #ffc400; border-radius: 22px; padding: 26px; max-width: 360px;
+  text-align: center; color: #3b2a00; }
+.card h1 { font-size: 26px; margin-bottom: 12px; }
+.card p { line-height: 1.9; margin-bottom: 18px; font-size: 14px; }
+.card button { background: #ffc400; border: 3px solid #3b2a00; border-radius: 14px; padding: 10px 26px;
+  font: bold 18px Tahoma, sans-serif; color: #3b2a00; cursor: pointer; }
+#loading { position: fixed; bottom: 8px; left: 50%; transform: translateX(-50%); color: #fff; z-index: 11; font-size: 13px; }
+
+/* روی دسکتاپ با ماوس، جوی‌استیک لازم نیست */
+@media (hover: hover) and (pointer: fine) { #joystick { display: none; } }

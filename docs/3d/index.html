@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>ماجراهای هاچ زنبور عسل - سه‌بعدی</title>
+  <link rel="stylesheet" href="style.css" />
+
+  <!-- نقشه‌ی ماژول‌ها: Three.js و افزونه‌ها (GLTFLoader) از CDN بارگذاری می‌شوند -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <!-- بوم سه‌بعدی بازی اینجا ساخته می‌شود -->
+  <div id="game"></div>
+
+  <!-- ===== HUD بالای صفحه ===== -->
+  <div id="hud">
+    <div class="pill" id="levelName">مرحله ۱</div>
+    <div class="pill"><span class="hex"></span> شهد: <b id="score">0/15</b></div>
+    <div class="pill" id="hearts">❤️❤️❤️</div>
+    <div class="pill">امتیاز: <b id="points">0</b></div>
+  </div>
+
+  <!-- حباب گفتگوی هاچ (روی سر هاچ نمایش داده می‌شود) -->
+  <div id="bubble"></div>
+
+  <!-- فلاش قرمز هنگام آسیب دیدن -->
+  <div id="flash"></div>
+
+  <!-- ===== کنترل‌های لمسی ===== -->
+  <div id="joystick"><div id="stick"></div></div>
+  <button id="stingBtn">نیش<span id="cool"></span></button>
+
+  <!-- ===== صفحه‌های شروع / برد / باخت ===== -->
+  <div id="overlay" class="show">
+    <div class="card">
+      <h1 id="ovTitle">ماجراهای هاچ 🐝</h1>
+      <p id="ovText">شهدهای طلایی را جمع کن و مراقب زنبورهای سرخ باش!<br>
+        حرکت: W A S D یا جهت‌ها | نیش: Space<br>موبایل: جوی‌استیک و دکمه‌ی نیش</p>
+      <button id="ovBtn">شروع بازی</button>
+    </div>
+  </div>
+
+  <div id="loading">در حال بارگذاری…</div>
+
+  <script type="module" src="game.js"></script>
+</body>
+</html>
