@@ -3,10 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-  <title>ماجراهای هاچ زنبور عسل - سه‌بعدی</title>
+  <meta name="theme-color" content="#1b1206" />
+  <title>هاچ زنبور عسل: سفر زنبور کوچک (سه‌بعدی)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;700;900&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
-
-  <!-- نقشه‌ی ماژول‌ها: Three.js و افزونه‌ها (GLTFLoader) از CDN بارگذاری می‌شوند -->
+  <!-- Three.js از CDN؛ هیچ فایل مدل یا صدایی لازم نیست -->
   <script type="importmap">
   {
     "imports": {
@@ -17,39 +19,49 @@
   </script>
 </head>
 <body>
-  <!-- بوم سه‌بعدی بازی اینجا ساخته می‌شود -->
   <div id="game"></div>
 
-  <!-- ===== HUD بالای صفحه ===== -->
+  <!-- ===== HUD ===== -->
   <div id="hud">
-    <div class="pill" id="levelName">مرحله ۱</div>
-    <div class="pill"><span class="hex"></span> شهد: <b id="score">0/15</b></div>
-    <div class="pill" id="hearts">❤️❤️❤️</div>
-    <div class="pill">امتیاز: <b id="points">0</b></div>
+    <div class="row">
+      <div class="pill chapter" id="chapter">فصل ۱</div>
+      <div class="pill" id="hearts">❤️❤️❤️</div>
+      <div class="pill">🍯 <b id="points">۰</b></div>
+      <button class="icon" id="muteBtn" title="صدا">🔊</button>
+      <button class="icon" id="pauseBtn" title="توقف">⏸</button>
+    </div>
+    <div class="objective" id="objective">…</div>
+    <div class="cold" id="coldBar"><span>سرما</span><i id="coldFill"></i></div>
   </div>
 
-  <!-- حباب گفتگوی هاچ (روی سر هاچ نمایش داده می‌شود) -->
-  <div id="bubble"></div>
-
-  <!-- فلاش قرمز هنگام آسیب دیدن -->
   <div id="flash"></div>
+  <div id="lightning"></div>
 
-  <!-- ===== کنترل‌های لمسی ===== -->
-  <div id="joystick"><div id="stick"></div></div>
+  <!-- ===== گفتگو ===== -->
+  <div id="dialog">
+    <div class="portrait" id="dPortrait">🐝</div>
+    <div class="dbody">
+      <div class="dname" id="dName">هاچ</div>
+      <div class="dtext" id="dText"></div>
+    </div>
+    <div class="dnext">▼</div>
+  </div>
+
+  <!-- ===== کنترل لمسی ===== -->
+  <div id="joy"><div id="stick"></div></div>
   <button id="stingBtn">نیش<span id="cool"></span></button>
 
-  <!-- ===== صفحه‌های شروع / برد / باخت ===== -->
+  <!-- ===== صفحه‌های منو / فصل / پایان ===== -->
   <div id="overlay" class="show">
     <div class="card">
-      <h1 id="ovTitle">ماجراهای هاچ 🐝</h1>
-      <p id="ovText">شهدهای طلایی را جمع کن و مراقب زنبورهای سرخ باش!<br>
-        حرکت: W A S D یا جهت‌ها | نیش: Space<br>موبایل: جوی‌استیک و دکمه‌ی نیش</p>
-      <button id="ovBtn">شروع بازی</button>
+      <div class="logo">🐝</div>
+      <h1 id="ovTitle">هاچ زنبور عسل</h1>
+      <div id="ovText">در حال بارگذاری…</div>
+      <div id="ovBtns"></div>
     </div>
   </div>
 
-  <div id="loading">در حال بارگذاری…</div>
-
+  <div id="err"></div>
   <script type="module" src="game.js"></script>
 </body>
 </html>
