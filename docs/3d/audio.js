@@ -48,50 +48,119 @@ export const AudioSys = {
 
     this.nextNote = ctx.currentTime + .3; this.beat = 0;
     setInterval(() => this._schedule(), 90);
+    setInterval(() => this._ambientTick(), 900);
     if (SOUND_FILES.music) this._loadMusicFile();
   },
 
-  // ---------- بال زدن هاچ: دو اسیلاتور اره‌ای + فیلتر + لرزش سریع ----------
+  // ---------- موج زنبور طبیعی: طیف هارمونیک غنی بال زدن (مثل ضبط واقعی) ----------
+  _beeWave() {
+    if (this._bw) return this._bw;
+    const N = 28, re = new Float32Array(N + 1), im = new Float32Array(N + 1);
+    for (let n = 1; n <= N; n++) {
+      // افت ملایم هارمونیک‌ها + دو برجستگی (فورمانت) که صدای «ززز» واقعی می‌سازد
+      const f = n * 225;
+      const formant = 1 + 1.6 * Math.exp(-Math.pow((f - 1100) / 450, 2)) + .8 * Math.exp(-Math.pow((f - 2500) / 600, 2));
+      const amp = formant / Math.pow(n, .85);
+      const ph = Math.random() * Math.PI * 2;
+      re[n] = amp * Math.cos(ph); im[n] = amp * Math.sin(ph);
+    }
+    this._bw = this.ctx.createPeriodicWave(re, im);
+    return this._bw;
+  },
+  // نویز آهسته‌ی تصادفی برای لرزش طبیعی زیر و بمی و بلندی
+  _slowNoise(rate, amount) {
+    // منحنی تصادفی نرم (بین -۱ و ۱) با حدود rate تغییر در ثانیه، به‌صورت حلقه
+    const ctx = this.ctx, sr = ctx.sampleRate, secs = 6, len = sr * secs;
+    const buf = ctx.createBuffer(1, len, sr), d = buf.getChannelData(0);
+    const n = Math.max(2, Math.round(secs * rate)), pts = [];
+    for (let i = 0; i < n; i++) pts.push(Math.random() * 2 - 1);
+    const seg = len / n;
+    for (let i = 0; i < len; i++) {
+      const k = Math.floor(i / seg), f = (i - k * seg) / seg, a = pts[k], b = pts[(k + 1) % n];
+      d[i] = a + (b - a) * (.5 - .5 * Math.cos(Math.PI * f));
+    }
+    const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true;
+    const g = ctx.createGain(); g.gain.value = amount;
+    s.connect(g); s.start(0, Math.random() * secs);
+    return g;
+  },
+  // ---------- بال زدن هاچ ----------
   _buildWing() {
     const ctx = this.ctx;
-    this.wingG = ctx.createGain(); this.wingG.gain.value = 0; this.wingG.connect(this.sfxG);
+    this.wingG = ctx.createGain(); this.wingG.gain.value = 0;
+    this.wingPan = ctx.createStereoPanner ? ctx.createStereoPanner() : ctx.createGain();
+    this.wingG.connect(this.wingPan); this.wingPan.connect(this.sfxG);
     if (SOUND_FILES.wing) {
       fetch(SOUND_FILES.wing).then(r => r.arrayBuffer()).then(b => ctx.decodeAudioData(b)).then(buf => {
         const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.connect(this.wingG); s.start();
         this.wingFile = s;
       }).catch(() => {});
+      return;
     }
-    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 560; bp.Q.value = 1.1;
-    const trem = ctx.createGain(); trem.gain.value = .55;
-    const lfo = ctx.createOscillator(); lfo.frequency.value = 36;
-    const lfoG = ctx.createGain(); lfoG.gain.value = .45; lfo.connect(lfoG); lfoG.connect(trem.gain); lfo.start();
-    this.wingOsc = [];
-    for (const det of [0, 9, -6]) {
-      const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = 200; o.detune.value = det;
-      o.connect(bp); o.start(); this.wingOsc.push(o);
-    }
-    bp.connect(trem);
-    if (!SOUND_FILES.wing) trem.connect(this.wingG);
+    // ززز اصلی: موج هارمونیک با لرزش تصادفی زیر و بمی
+    const o = ctx.createOscillator(); o.setPeriodicWave(this._beeWave()); o.frequency.value = 225;
+    this._slowNoise(1.5, 9).connect(o.frequency);   // نوسان آرام (مثل تغییر زاویه‌ی بال)
+    this._slowNoise(18, 2.5).connect(o.frequency);   // لرزش ریز
+    const o2 = ctx.createOscillator(); o2.setPeriodicWave(this._beeWave()); o2.frequency.value = 225; o2.detune.value = 7;
+    this._slowNoise(2, 7).connect(o2.frequency);
+    const og2 = ctx.createGain(); og2.gain.value = .45; o2.connect(og2);
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2600; lp.Q.value = .5;
+    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 120;
+    const amp = ctx.createGain(); amp.gain.value = .7;
+    this._slowNoise(7, .22).connect(amp.gain);     // بلندی صدا کمی موج می‌زند
+    o.connect(lp); og2.connect(lp); lp.connect(hp); hp.connect(amp); amp.connect(this.wingG);
+    // صدای هوا که با سرعت بیشتر می‌شود
+    const air = ctx.createBufferSource(); air.buffer = this.noise; air.loop = true;
+    const abp = ctx.createBiquadFilter(); abp.type = 'bandpass'; abp.frequency.value = 520; abp.Q.value = .8;
+    this.airG = ctx.createGain(); this.airG.gain.value = 0;
+    air.connect(abp); abp.connect(this.airG); this.airG.connect(this.wingG); air.start();
+    o.start(); o2.start();
+    this.wingOsc = [o, o2]; this.wingLP = lp;
   },
-  setWing(speed01, active) {
+  setWing(speed01, active, bank = 0) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
-    const f = 175 + speed01 * 95;
-    this.wingOsc.forEach(o => o.frequency.setTargetAtTime(f, t, .08));
-    this.wingG.gain.setTargetAtTime(active ? .045 + speed01 * .075 : 0, t, .12);
+    if (this.wingOsc) {
+      const f = 212 + speed01 * 48;
+      this.wingOsc.forEach(o => o.frequency.setTargetAtTime(f, t, .25));
+      this.wingLP.frequency.setTargetAtTime(1900 + speed01 * 1800, t, .2);
+      this.airG.gain.setTargetAtTime(active ? speed01 * .55 : 0, t, .2);
+    }
+    if (this.wingPan.pan) this.wingPan.pan.setTargetAtTime(Math.max(-.5, Math.min(.5, bank * .6)), t, .15);
+    this.wingG.gain.setTargetAtTime(active ? .07 + speed01 * .07 : 0, t, .18);
   },
+  // صدای «فوش» کوتاه وقتی هاچ ناگهان شتاب می‌گیرد یا نیش می‌زند
+  whoosh(vol = .25) { this.noiseHit(.35, 'bandpass', 700, vol); },
 
-  // ---------- ویزویز تهدیدآمیز زنبورهای سرخ ----------
+  // ---------- ویزویز بم و تهدیدآمیز زنبورهای سرخ ----------
   _buildHornetBuzz() {
     const ctx = this.ctx;
     this.hornetG = ctx.createGain(); this.hornetG.gain.value = 0; this.hornetG.connect(this.sfxG);
-    const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 900;
-    for (const fr of [118, 121.5]) {
-      const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = fr; o.connect(f); o.start();
+    const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 1400;
+    for (const [fr, dt] of [[128, 0], [131, 9]]) {
+      const o = ctx.createOscillator(); o.setPeriodicWave(this._beeWave()); o.frequency.value = fr; o.detune.value = dt;
+      this._slowNoise(4, 9).connect(o.frequency);
+      o.connect(f); o.start();
     }
-    f.connect(this.hornetG);
+    const am = ctx.createGain(); am.gain.value = .8; this._slowNoise(6, .4).connect(am.gain);
+    f.connect(am); am.connect(this.hornetG);
   },
-  setHornet(p) { if (this.ctx) this.hornetG.gain.setTargetAtTime(p * .09, this.ctx.currentTime, .15); },
+  setHornet(p) { if (this.ctx) this.hornetG.gain.setTargetAtTime(p * .1, this.ctx.currentTime, .15); },
+
+  // ---------- صداهای محیط: جیک‌جیک پرنده‌ها در روز، جیرجیرک در شب ----------
+  setAmbient(kind) { this.ambient = kind; },
+  _ambientTick() {
+    if (!this.ctx || this.muted) return;
+    if (this.ambient === 'birds' && Math.random() < .35) {
+      const b = rand(2400, 3600), n = 2 + Math.floor(Math.random() * 3);
+      for (let i = 0; i < n; i++) this.tone(b * rand(.9, 1.15), .07, 'sine', .035, rand(-600, 900), i * .11);
+    } else if (this.ambient === 'crickets' && Math.random() < .6) {
+      for (let i = 0; i < 4; i++) this.tone(4300, .03, 'sine', .022, 0, i * .05);
+    } else if (this.ambient === 'forest' && Math.random() < .25) {
+      const b = rand(1400, 2200);
+      this.tone(b, .25, 'sine', .03, -300); this.tone(b * .8, .3, 'sine', .025, -200, .3);
+    }
+  },
 
   _noiseLoop(type, freq, q) {
     const ctx = this.ctx;
@@ -119,7 +188,7 @@ export const AudioSys = {
     while (t < end) {
       const syl = rand(.07, .15);
       const base = 210 * pitch;
-      const o = ctx.createOscillator(); o.type = 'sawtooth';
+      const o = ctx.createOscillator(); o.setPeriodicWave(this._beeWave());
       o.frequency.setValueAtTime(base * rand(.85, 1.3), t);
       o.frequency.linearRampToValueAtTime(base * rand(.8, 1.45), t + syl);
       const vib = ctx.createOscillator(); vib.frequency.value = 48;
@@ -154,9 +223,10 @@ export const AudioSys = {
   },
   sfx(name) {
     switch (name) {
+      case 'ui': this.tone(980, .06, 'triangle', .12); this.tone(1470, .08, 'triangle', .1, 0, .05); break;
       case 'collect': this.tone(880, .12, 'triangle', .25); this.tone(1320, .18, 'triangle', .22, 0, .07); break;
       case 'dew': this.tone(1200, .2, 'sine', .25, -500); this.tone(1800, .15, 'sine', .15, 0, .08); break;
-      case 'sting': this.noiseHit(.12, 'highpass', 2500, .35); this.tone(700, .15, 'sawtooth', .15, -400); break;
+      case 'sting': this.noiseHit(.12, 'highpass', 2500, .3); this.whoosh(.18); this.tone(700, .15, 'triangle', .15, -400); break;
       case 'hit': this.tone(300, .15, 'square', .18, -150); break;
       case 'pop': this.tone(500, .25, 'triangle', .25, 600); this.noiseHit(.2, 'bandpass', 900, .25); break;
       case 'hurt': this.tone(260, .35, 'square', .22, -180); this.noiseHit(.2, 'lowpass', 600, .3); break;

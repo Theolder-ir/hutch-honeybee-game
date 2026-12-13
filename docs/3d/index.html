@@ -2,13 +2,13 @@
 <html lang="fa" dir="rtl">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-  <meta name="theme-color" content="#1b1206" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#120c05" />
   <title>هاچ زنبور عسل: سفر زنبور کوچک (سه‌بعدی)</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;700;900&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
-  <!-- Three.js از CDN؛ هیچ فایل مدل یا صدایی لازم نیست -->
+  <link rel="preload" as="image" href="assets/hutch.png" />
   <script type="importmap">
   {
     "imports": {
@@ -20,44 +20,58 @@
 </head>
 <body>
   <div id="game"></div>
+  <div id="vignette"></div>
 
   <!-- ===== HUD ===== -->
   <div id="hud">
-    <div class="row">
-      <div class="pill chapter" id="chapter">فصل ۱</div>
-      <div class="pill" id="hearts">❤️❤️❤️</div>
-      <div class="pill">🍯 <b id="points">۰</b></div>
-      <button class="icon" id="muteBtn" title="صدا">🔊</button>
-      <button class="icon" id="pauseBtn" title="توقف">⏸</button>
+    <div id="quest">
+      <div class="qhead"><span class="qicon">◆</span><span id="chapter">فصل ۱</span></div>
+      <div class="qtext" id="objective">…</div>
+      <div class="qbar" id="qbar"><i id="qfill"></i></div>
     </div>
-    <div class="objective" id="objective">…</div>
-    <div class="cold" id="coldBar"><span>سرما</span><i id="coldFill"></i></div>
+    <div id="stats">
+      <div class="hearts" id="hearts"></div>
+      <div class="honey">🍯 <b id="points">۰</b></div>
+      <div class="sysbtns">
+        <button class="gbtn icon" id="muteBtn" title="صدا">🔊</button>
+        <button class="gbtn icon" id="pauseBtn" title="توقف [Esc]">⏸</button>
+      </div>
+    </div>
+    <canvas id="minimap" width="120" height="120"></canvas>
+    <div class="cold" id="coldBar"><span>❄ سرما</span><i id="coldFill"></i></div>
   </div>
 
+  <div id="toast"><span class="tick">✔</span><span id="toastText">هدف انجام شد</span></div>
   <div id="flash"></div>
   <div id="lightning"></div>
+  <div id="letterbox"><i></i><i></i></div>
 
-  <!-- ===== گفتگو ===== -->
+  <!-- ===== گفتگو (سبک بازی‌های امروزی) ===== -->
   <div id="dialog">
-    <div class="portrait" id="dPortrait">🐝</div>
-    <div class="dbody">
+    <div class="dport"><img id="dImg" alt="" /><span id="dEmoji">📖</span></div>
+    <div class="dpanel">
       <div class="dname" id="dName">هاچ</div>
       <div class="dtext" id="dText"></div>
+      <div class="dactions">
+        <button class="gbtn ghost" id="skipBtn">⏩ رد کردن <kbd>Tab</kbd></button>
+        <button class="gbtn gold" id="nextBtn"><span id="nextLbl">ادامه</span> ▶ <kbd class="kb">Enter</kbd><kbd class="pad">A</kbd></button>
+      </div>
     </div>
-    <div class="dnext">▼</div>
   </div>
 
   <!-- ===== کنترل لمسی ===== -->
   <div id="joy"><div id="stick"></div></div>
-  <button id="stingBtn">نیش<span id="cool"></span></button>
+  <button id="stingBtn"><span class="sicon">⚡</span><span class="slbl">نیش</span><span id="cool"></span></button>
 
-  <!-- ===== صفحه‌های منو / فصل / پایان ===== -->
+  <!-- ===== منو / فصل / پایان ===== -->
   <div id="overlay" class="show">
     <div class="card">
-      <div class="logo">🐝</div>
+      <div class="hero" id="ovHero"></div>
       <h1 id="ovTitle">هاچ زنبور عسل</h1>
       <div id="ovText">در حال بارگذاری…</div>
       <div id="ovBtns"></div>
+      <div id="ovGrid"></div>
+      <div id="ovKeys"></div>
     </div>
   </div>
 

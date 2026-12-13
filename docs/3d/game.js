@@ -28,6 +28,11 @@ const d2 = (a, b) => { const bx = Array.isArray(b) ? b[0] : b.x, bz = Array.isAr
 
 window.addEventListener('error', (e) => { const el = $('err'); el.style.display = 'block'; el.textContent = 'Error: ' + e.message; });
 
+// تصاویر کاراکترها (هم‌شکل با بازی دوبعدی) برای کادر گفتگو و منو
+const PORTRAIT = { hutch: 'hutch', mother: 'mother', guard: 'guard', ant: 'ant', cat: 'caterpillar', bird: 'bird', beetle: 'beetle', beetle2: 'beetle2', bee: 'workerbee', old: 'oldbee', leader: 'leader' };
+const img = (k) => `assets/${k}.png`;
+Object.values(PORTRAIT).forEach((k) => { const i = new Image(); i.src = img(k); }); // پیش‌بارگذاری
+
 // ---------- ارتفاع زمین ----------
 function groundH(x, z) {
   let h = Math.sin(x * .09) * Math.cos(z * .08) * .45 + Math.sin(x * .23 + z * .17) * .18;
@@ -39,8 +44,10 @@ function groundH(x, z) {
 // =====================================================================
 // رندرر، صحنه، نور و دوربین
 // =====================================================================
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', stencil: false });
+// کیفیت پویا: اگر گوشی کند باشد، وضوح خودکار پایین می‌آید تا بازی روان بماند
+const PERF = { maxPR: Math.min(window.devicePixelRatio, 2), pr: Math.min(window.devicePixelRatio, 1.5), acc: 0, frames: 0, low: false };
+renderer.setPixelRatio(PERF.pr);
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -55,8 +62,27 @@ const hemi = new THREE.HemisphereLight('#ffffff', '#557733', 1.1);
 const sun = new THREE.DirectionalLight('#ffffff', 2.4);
 sun.castShadow = true;
 sun.shadow.mapSize.set(1024, 1024);
-Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 30, bottom: -30, near: 1, far: 140 });
-sun.shadow.bias = -.0005;
+Object.assign(sun.shadow.camera, { left: -22, right: 22, top: 22, bottom: -22, near: 1, far: 120 });
+sun.shadow.bias = -.0004; sun.shadow.normalBias = .03;
+// یکنواخت مشترک زمان برای تکان خوردن علف، گل و برگ‌ها در باد
+const WIND = { uTime: { value: 0 }, uStrength: { value: .12 } };
+function addSway(material, amount = 1, useUvY = true) {
+  material.onBeforeCompile = (sh) => {
+    sh.uniforms.uTime = WIND.uTime; sh.uniforms.uStrength = WIND.uStrength;
+    sh.vertexShader = 'uniform float uTime; uniform float uStrength;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      #ifdef USE_INSTANCING
+        vec2 ip = vec2(instanceMatrix[3].x, instanceMatrix[3].z);
+      #else
+        vec2 ip = vec2(0.0);
+      #endif
+      float hgt = ${useUvY ? 'uv.y' : 'clamp(position.y, 0.0, 1.0)'};
+      float w = sin(uTime * 1.7 + ip.x * .21 + ip.y * .17) + .45 * sin(uTime * 3.1 + ip.x * .5);
+      transformed.x += w * uStrength * ${amount.toFixed(2)} * hgt * hgt;
+      transformed.z += .5 * w * uStrength * ${amount.toFixed(2)} * hgt * hgt;`);
+  };
+  material.customProgramCacheKey = () => 'sway' + amount + useUvY;
+  return material;
+}
 scene.add(hemi, sun, sun.target);
 
 addEventListener('resize', () => {
@@ -161,6 +187,7 @@ function buildLevel(L) {
   levelGroup = new THREE.Group(); scene.add(levelGroup);
   npcs = {}; props = {}; items = []; hornets = []; breakables = []; obstacles = []; particles = []; lanterns = []; clouds = [];
   rainPts = null; decoFlies = null;
+  partLife.fill(0); for (let i = 0; i < PART_N; i++) partPos[i * 3 + 1] = -999;
   const E = S.env = ENV[L.env];
 
   // آسمان و مه
@@ -182,7 +209,7 @@ function buildLevel(L) {
   }
   geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
   geo.computeVertexNormals();
-  const ground = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .95 }));
+  const ground = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .95, map: groundDetail(L.env === 'forest' ? 'forest' : (E.night || L.env === 'dry' || L.env === 'dusty') ? 'rocky' : 'grass') }));
   ground.receiveShadow = true; levelGroup.add(ground);
 
   // نقاطی که باید خالی بمانند
@@ -191,17 +218,19 @@ function buildLevel(L) {
   L.npcs.forEach((n) => avoid.push([n.at[0], n.at[1], 3]));
   L.steps.forEach((s) => { if (s.to) avoid.push([s.to[0], s.to[1], 4]); });
 
-  // علف
+  // علف: دسته‌های تیغه‌ای که در باد تکان می‌خورند
   {
-    const pts = scatter(E.grassCount, 0, CONFIG.worldR + 4, [], 0);
-    const im = new THREE.InstancedMesh(new THREE.ConeGeometry(.07, .7, 4), new THREE.MeshStandardMaterial({ roughness: .9 }), pts.length);
+    const n = Math.round(E.grassCount * (PERF.low ? 1.2 : 2.2));
+    const pts = scatter(n, 0, CONFIG.worldR + 4, [], 0);
+    const gm = addSway(new THREE.MeshStandardMaterial({ roughness: .85, side: THREE.DoubleSide, vertexColors: true }), 1.3);
+    const im = new THREE.InstancedMesh(GRASS_GEO, gm, pts.length);
     const gc = new THREE.Color(E.grass);
     pts.forEach(([x, z], i) => {
-      const s = rand(.6, 1.4);
-      setInst(im, i, x, groundH(x, z) + .3 * s, z, s, s, s, rand(0, 6), rand(-.2, .2), rand(-.2, .2));
-      im.setColorAt(i, tmpC.copy(gc).offsetHSL(rand(-.03, .03), 0, rand(-.08, .08)));
+      const s = rand(.7, 1.5);
+      setInst(im, i, x, groundH(x, z) - .05, z, s, s * rand(.8, 1.3), s, rand(0, 6));
+      im.setColorAt(i, tmpC.copy(gc).offsetHSL(rand(-.03, .03), rand(-.05, .05), rand(-.09, .07)));
     });
-    levelGroup.add(im);
+    im.receiveShadow = true; levelGroup.add(im);
   }
 
   // گل‌ها
@@ -210,6 +239,7 @@ function buildLevel(L) {
   // درخت‌ها
   const treePts = scatter(E.trees, 8, CONFIG.worldR - 2, avoid, 1);
   addTrees(treePts, L.env === 'forest');
+  if (L.env === 'forest' || L.env === 'storm') addForestFloor(avoid, L.env === 'forest');
 
   // سنگ‌ها
   {
@@ -239,11 +269,15 @@ function buildLevel(L) {
     levelGroup.add(im);
   }
 
-  // ابرها
-  if (E.clouds) for (let i = 0; i < 9; i++) {
-    const c = new THREE.Group();
-    for (let j = 0; j < 5; j++) { const s = new THREE.Mesh(new THREE.SphereGeometry(rand(3, 5), 10, 8), mat('#ffffff', { roughness: 1 })); s.position.set(j * 3 - 6, rand(-1, 1), rand(-2, 2)); c.add(s); }
-    c.position.set(rand(-120, 120), rand(40, 55), rand(-120, 120)); levelGroup.add(c); clouds.push(c);
+  // ابرها: یک InstancedMesh که آرام می‌چرخد (بدون هزینه‌ی هر فریم)
+  if (E.clouds) {
+    const im = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 2), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1, emissive: '#dfe9f5', emissiveIntensity: .35, fog: false }), 12 * 6);
+    let k = 0;
+    for (let i = 0; i < 12; i++) {
+      const a = rand(0, 6.28), r = rand(90, 170), cx = Math.cos(a) * r, cz = Math.sin(a) * r, cy = rand(45, 65);
+      for (let j = 0; j < 6; j++) { const sc = rand(4, 8); setInst(im, k++, cx + (j - 2.5) * 5 + rand(-1, 1), cy + rand(-1.5, 1.5), cz + rand(-3, 3), sc * 1.3, sc * .7, sc); }
+    }
+    levelGroup.add(im); clouds.push(im);
   }
   // ستاره‌ها و کرم‌های شب‌تاب تزئینی
   if (E.night) {
@@ -254,16 +288,20 @@ function buildLevel(L) {
   if (E.night || L.env === 'forest') {
     const fp = []; for (let i = 0; i < 160; i++) fp.push(rand(-50, 50), rand(.5, 4), rand(-50, 50));
     const fg = new THREE.BufferGeometry(); fg.setAttribute('position', new THREE.Float32BufferAttribute(fp, 3));
-    decoFlies = new THREE.Points(fg, new THREE.PointsMaterial({ color: '#d8ff6a', size: .18, transparent: true, opacity: .9, blending: THREE.AdditiveBlending, depthWrite: false }));
+    decoFlies = new THREE.Points(fg, new THREE.PointsMaterial({ color: E.night ? '#d8ff6a' : '#fff4c0', size: E.night ? .18 : .1, transparent: true, opacity: .9, blending: THREE.AdditiveBlending, depthWrite: false }));
     decoFlies.userData.base = fp.slice(); levelGroup.add(decoFlies);
   }
 
-  // باران
+  // باران: خط‌های مورب، هندسه‌ی ثابت که فقط جابه‌جا می‌شود (بدون محاسبه‌ی هر قطره در هر فریم)
   if (E.rain) {
-    const rp = []; for (let i = 0; i < 2200; i++) rp.push(rand(-35, 35), rand(0, 30), rand(-35, 35));
+    const rp = [];
+    for (let i = 0; i < 1800; i++) { const x = rand(-30, 30), y = rand(0, 28), z = rand(-30, 30); rp.push(x, y, z, x + .12, y - .9, z + .05); }
     const rg = new THREE.BufferGeometry(); rg.setAttribute('position', new THREE.Float32BufferAttribute(rp, 3));
-    rainPts = new THREE.Points(rg, new THREE.PointsMaterial({ color: '#cfe3ff', size: .12, transparent: true, opacity: .7, depthWrite: false }));
-    levelGroup.add(rainPts);
+    const rm = new THREE.LineBasicMaterial({ color: '#cfe0f5', transparent: true, opacity: .45, depthWrite: false });
+    rainPts = new THREE.Group();
+    const a1 = new THREE.LineSegments(rg, rm), a2 = new THREE.LineSegments(rg, rm); a2.position.y = 28;
+    a1.frustumCulled = a2.frustumCulled = false;
+    rainPts.add(a1, a2); levelGroup.add(rainPts);
   }
 
   // وسایل صحنه و شخصیت‌ها
@@ -293,23 +331,161 @@ function addFlowers(pts, colors) {
   levelGroup.add(stems, heads, cents);
 }
 
+// ---------- منابع مشترک طبیعت (یک بار ساخته می‌شوند) ----------
+function canvasTex(w, h, draw, repeat) {
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h; draw(cv.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeat[0], repeat[1]); }
+  SHARED.add(t); return t;
+}
+const BARK = canvasTex(64, 256, (g, w, h) => {
+  g.fillStyle = '#7a5a3c'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 70; i++) { g.fillStyle = `rgba(${30 + Math.random() * 30},${20 + Math.random() * 20},10,${.25 + Math.random() * .4})`; const x = Math.random() * w; g.fillRect(x, 0, 1 + Math.random() * 3, h); }
+  for (let i = 0; i < 260; i++) { g.fillStyle = `rgba(255,240,210,${Math.random() * .12})`; g.fillRect(Math.random() * w, Math.random() * h, 2, 4 + Math.random() * 10); }
+  for (let i = 0; i < 40; i++) { g.fillStyle = `rgba(80,120,50,${Math.random() * .35})`; g.fillRect(Math.random() * w, h * .7 + Math.random() * h * .3, 4, 6); }
+}, [2, 3]);
+const groundTexCache = {};
+function groundDetail(kind) {
+  if (groundTexCache[kind]) return groundTexCache[kind];
+  groundTexCache[kind] = canvasTex(256, 256, (g, w, h) => {
+    g.fillStyle = '#e6e6e6'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 2600; i++) { const v = 150 + Math.random() * 105; g.fillStyle = `rgba(${v},${v},${v},.5)`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
+    if (kind === 'forest') {
+      // برگ‌های خشک روی زمین جنگل
+      for (let i = 0; i < 260; i++) {
+        g.save(); g.translate(Math.random() * w, Math.random() * h); g.rotate(Math.random() * 6.28);
+        const c = [[200, 140, 70], [170, 110, 50], [120, 140, 60], [150, 90, 50]][i % 4];
+        g.fillStyle = `rgba(${c[0]},${c[1]},${c[2]},.75)`; g.beginPath(); g.ellipse(0, 0, 3 + Math.random() * 4, 1.5 + Math.random() * 2, 0, 0, 6.28); g.fill(); g.restore();
+      }
+    }
+    if (kind === 'rocky') for (let i = 0; i < 160; i++) { const v = 110 + Math.random() * 120; g.fillStyle = `rgb(${v},${v},${v})`; g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 1 + Math.random() * 3, 0, 6.28); g.fill(); }
+  }, [36, 36]);
+  return groundTexCache[kind];
+}
+// دسته‌ی علف: ۵ تیغه‌ی باریک و خمیده در یک هندسه (uv.y = ارتفاع برای باد)
+const GRASS_GEO = (() => {
+  const pos = [], uv = [], col = [], idx = []; let v = 0;
+  for (let b = 0; b < 5; b++) {
+    const a = b / 5 * Math.PI * 2 + Math.random(), r = Math.random() * .12, h = .45 + Math.random() * .45, lean = .15 + Math.random() * .2;
+    const bx = Math.cos(a) * r, bz = Math.sin(a) * r, dx = Math.cos(a + 1.57) * .035, dz = Math.sin(a + 1.57) * .035;
+    for (let k = 0; k <= 3; k++) {
+      const t = k / 3, wdt = 1 - t * .92, off = lean * t * t;
+      for (const sd of [-1, 1]) {
+        pos.push(bx + dx * sd * wdt + Math.cos(a) * off, h * t, bz + dz * sd * wdt + Math.sin(a) * off);
+        uv.push(sd < 0 ? 0 : 1, t); const sh = .55 + t * .55; col.push(sh, sh, sh);
+      }
+      if (k < 3) { const q = v + k * 2; idx.push(q, q + 1, q + 2, q + 1, q + 3, q + 2); }
+    }
+    v += 8;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals();
+  SHARED.add(g); return g;
+})();
+// تاج درخت ناهموار و طبیعی (چند نوع)
+const CANOPY = [0, 1, 2].map((seed) => {
+  const g = new THREE.IcosahedronGeometry(1, 2); const p = g.attributes.position;
+  const nrm = g.attributes.normal;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    nrm.setXYZ(i, x, y, z); // نرمال نرم (کروی) تا تاج درخت صاف و طبیعی سایه بخورد
+    const n = 1 + .16 * Math.sin(x * 5 + seed * 3) * Math.cos(z * 4.3 + seed) + .1 * Math.sin(y * 7 + x * 3 + seed * 2) + (Math.random() - .5) * .06;
+    p.setXYZ(i, x * n, y * n * .85, z * n);
+  }
+  SHARED.add(g); return g;
+});
+const LEAF_TEX = canvasTex(128, 128, (g, w, h) => {
+  g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 420; i++) { const v = 150 + Math.random() * 105; g.fillStyle = `rgba(${v},${v},${v},.8)`; g.save(); g.translate(Math.random() * w, Math.random() * h); g.rotate(Math.random() * 6.28); g.beginPath(); g.ellipse(0, 0, 5, 2.2, 0, 0, 6.28); g.fill(); g.restore(); }
+}, [3, 3]);
+
 function addTrees(pts, tall) {
   const n = pts.length; if (!n) return;
-  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(.28, .45, 1, 7), mat('#6b4a2b', { roughness: .9 }), n);
-  const leaves = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshStandardMaterial({ flatShading: true, roughness: .85 }), n * 3);
-  const base = new THREE.Color(S.env.night ? '#2c4a32' : (tall ? '#2f7a3a' : '#4aa046'));
+  const trunkGeo = new THREE.CylinderGeometry(.22, .42, 1, 10, 4);
+  const trunks = new THREE.InstancedMesh(trunkGeo, new THREE.MeshStandardMaterial({ map: BARK, roughness: .95, color: S.env.night ? '#6f7a88' : '#ffffff' }), n);
+  const roots = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 9, 1, true), new THREE.MeshStandardMaterial({ map: BARK, roughness: .95, side: THREE.DoubleSide }), n);
+  const per = 4;
+  const leafMat = addSway(new THREE.MeshStandardMaterial({ roughness: .8, map: LEAF_TEX }), .9, false);
+  const leaves = CANOPY.map((g) => new THREE.InstancedMesh(g, leafMat, n * per));
+  const counts = [0, 0, 0];
+  const base = new THREE.Color(S.env.night ? '#2c4a32' : (tall ? '#2e6b33' : '#4a9a44'));
   pts.forEach(([x, z], i) => {
-    const s = rand(.9, tall ? 1.8 : 1.4), y = groundH(x, z), th = (tall ? 5 : 3.2) * s;
-    setInst(trunks, i, x, y + th / 2, z, s, th, s);
-    for (let k = 0; k < 3; k++) {
-      const r = (1.5 + k * .2) * s * (tall ? 1.2 : 1);
-      setInst(leaves, i * 3 + k, x + rand(-.8, .8) * s, y + th + k * .9 * s - .3, z + rand(-.8, .8) * s, r, r * .85, r, rand(0, 6));
-      leaves.setColorAt(i * 3 + k, tmpC.copy(base).offsetHSL(rand(-.03, .03), 0, rand(-.08, .08)));
+    const s = rand(.9, tall ? 1.7 : 1.35), y = groundH(x, z), th = (tall ? rand(9, 15) : rand(3, 4.2)) * s * (tall ? .75 : 1);
+    setInst(trunks, i, x, y + th / 2, z, s * (tall ? 1.6 : 1), th, s * (tall ? 1.6 : 1), rand(0, 6), rand(-.03, .03), rand(-.03, .03));
+    setInst(roots, i, x, y + .35 * s, z, s * (tall ? 1.3 : .8), .8 * s, s * (tall ? 1.3 : .8), rand(0, 6));
+    for (let k = 0; k < per; k++) {
+      const v = (i + k) % 3, im = leaves[v], j = counts[v]++;
+      const r = (tall ? rand(2.2, 3.4) : rand(1.3, 1.9)) * s;
+      const ang = k / per * 6.28 + rand(-.4, .4), off = k === 0 ? 0 : r * .55;
+      setInst(im, j, x + Math.cos(ang) * off, y + th + (k === 0 ? r * .35 : rand(-.4, .2) * r), z + Math.sin(ang) * off, r, r * rand(.75, .95), r, rand(0, 6));
+      im.setColorAt(j, tmpC.copy(base).offsetHSL(rand(-.04, .03), rand(-.05, .05), rand(-.08, .08)));
     }
-    obstacles.push({ x, z, r: .7 * s + .3 });
+    obstacles.push({ x, z, r: (tall ? .55 : .4) * s + .3 });
   });
-  trunks.castShadow = leaves.castShadow = true; leaves.receiveShadow = true;
-  levelGroup.add(trunks, leaves);
+  leaves.forEach((im, v) => { im.count = counts[v]; im.castShadow = true; im.receiveShadow = true; levelGroup.add(im); });
+  trunks.castShadow = true; trunks.receiveShadow = true; roots.receiveShadow = true;
+  levelGroup.add(trunks, roots);
+}
+
+// ---------- کف جنگل: سرخس، قارچ، تنه‌ی افتاده، پرتوهای نور ----------
+const FERN_TEX = canvasTex(128, 256, (g, w, h) => {
+  g.clearRect(0, 0, w, h); g.strokeStyle = '#ffffff'; g.lineWidth = 4;
+  g.beginPath(); g.moveTo(w / 2, h); g.lineTo(w / 2, 6); g.stroke();
+  g.fillStyle = '#ffffff';
+  for (let y = h - 14; y > 10; y -= 11) {
+    const L = (1 - Math.abs((y / h) - .55) * 1.5) * w * .44;
+    for (const sd of [-1, 1]) { g.beginPath(); g.ellipse(w / 2 + sd * L / 2, y, L / 2, 4.5, sd * -.25, 0, 6.28); g.fill(); }
+  }
+});
+const FERN_GEO = (() => {
+  // سه برگ قوس‌دار چرخیده دور مرکز
+  const geos = [];
+  for (let k = 0; k < 4; k++) {
+    const g = new THREE.PlaneGeometry(.7, 1.6, 1, 5); const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) { const t = (p.getY(i) + .8) / 1.6; p.setXYZ(i, p.getX(i), t * 1.1, t * t * .9); }
+    g.rotateY(k / 4 * Math.PI * 2 + .3); geos.push(g);
+  }
+  const pos = [], uv = [], idx = []; let off = 0;
+  geos.forEach((g) => { pos.push(...g.attributes.position.array); uv.push(...g.attributes.uv.array); g.index.array.forEach((v) => idx.push(v + off)); off += g.attributes.position.count; });
+  const m = new THREE.BufferGeometry(); m.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); m.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); m.setIndex(idx); m.computeVertexNormals();
+  SHARED.add(m); return m;
+})();
+const RAY_TEX = canvasTex(32, 256, (g, w, h) => {
+  const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, 'rgba(255,250,210,0)'); gr.addColorStop(.25, 'rgba(255,248,200,.55)'); gr.addColorStop(1, 'rgba(255,248,200,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, w, h);
+  const gx = g.createLinearGradient(0, 0, w, 0); gx.addColorStop(0, 'rgba(0,0,0,1)'); gx.addColorStop(.5, 'rgba(0,0,0,0)'); gx.addColorStop(1, 'rgba(0,0,0,1)');
+  g.globalCompositeOperation = 'destination-out'; g.fillStyle = gx; g.fillRect(0, 0, w, h);
+});
+function addForestFloor(avoid, dense) {
+  // سرخس‌ها
+  const fpts = scatter(dense ? 520 : 200, 3, CONFIG.worldR, avoid, -2);
+  const fm = addSway(new THREE.MeshStandardMaterial({ map: FERN_TEX, alphaTest: .45, side: THREE.DoubleSide, roughness: .8 }), .6);
+  const ferns = new THREE.InstancedMesh(FERN_GEO, fm, fpts.length);
+  const fc = new THREE.Color(dense ? '#3d7a35' : '#4c7f3a');
+  fpts.forEach(([x, z], i) => { const s = rand(.8, 1.8); setInst(ferns, i, x, groundH(x, z) - .05, z, s, s, s, rand(0, 6)); ferns.setColorAt(i, tmpC.copy(fc).offsetHSL(rand(-.03, .04), 0, rand(-.08, .08))); });
+  ferns.receiveShadow = true; levelGroup.add(ferns);
+  // قارچ‌ها
+  const mpts = scatter(dense ? 140 : 50, 3, CONFIG.worldR, avoid, -2);
+  const stems = new THREE.InstancedMesh(new THREE.CylinderGeometry(.06, .09, 1, 7), mat('#f2ead8'), mpts.length);
+  const caps = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ roughness: .5 }), mpts.length);
+  const capCols = ['#c0392b', '#b5651d', '#d9a066', '#e74c3c', '#8e5b3a'];
+  mpts.forEach(([x, z], i) => { const s = rand(.5, 1.3), y = groundH(x, z), h = .35 * s; setInst(stems, i, x, y + h / 2, z, s, h, s); setInst(caps, i, x, y + h, z, .26 * s, .18 * s, .26 * s); caps.setColorAt(i, tmpC.set(capCols[i % capCols.length])); });
+  caps.castShadow = true; levelGroup.add(stems, caps);
+  // تنه‌های افتاده‌ی خزه‌گرفته
+  const lpts = scatter(dense ? 10 : 5, 10, CONFIG.worldR - 4, avoid, 2);
+  const logs = new THREE.InstancedMesh(new THREE.CylinderGeometry(.55, .65, 1, 12), new THREE.MeshStandardMaterial({ map: BARK, roughness: .95, color: '#c7d6b0' }), lpts.length);
+  lpts.forEach(([x, z], i) => { const L2 = rand(5, 9), a = rand(0, 6); setInst(logs, i, x, groundH(x, z) + .45, z, 1, L2, 1, a, 0, Math.PI / 2); for (let k = -1; k <= 1; k++) obstacles.push({ x: x + Math.cos(-a) * k * L2 * .33, z: z + Math.sin(-a) * k * L2 * .33, r: .9 }); });
+  logs.castShadow = logs.receiveShadow = true; levelGroup.add(logs);
+  // پرتوهای نور از لابه‌لای برگ‌ها
+  if (dense) {
+    const rm = new THREE.MeshBasicMaterial({ map: RAY_TEX, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, opacity: .55 });
+    const rg = new THREE.PlaneGeometry(3.5, 22);
+    for (let i = 0; i < 14; i++) {
+      const a = rand(0, 6.28), r = rand(4, CONFIG.worldR - 6), x = Math.cos(a) * r, z = Math.sin(a) * r;
+      for (let k = 0; k < 2; k++) { const m = new THREE.Mesh(rg, rm); m.position.set(x, groundH(x, z) + 10, z); m.rotation.set(0, k * Math.PI / 2 + .4, .35); m.renderOrder = 2; levelGroup.add(m); }
+    }
+  }
 }
 
 // ---------- وسایل خاص صحنه ----------
@@ -461,15 +637,39 @@ function spawnItems(kind, n) {
   });
 }
 
-// ---------- ذرات ----------
-const partGeo = new THREE.SphereGeometry(.08, 6, 4);
+// ---------- ذرات: یک سیستم Points با استخر ثابت (بدون ساخت شیء جدید) ----------
+const PART_N = 400;
+const partPos = new Float32Array(PART_N * 3), partCol = new Float32Array(PART_N * 3), partVel = new Float32Array(PART_N * 3), partLife = new Float32Array(PART_N), partBase = new Float32Array(PART_N * 3);
+let partHead = 0;
+const partGeo = new THREE.BufferGeometry();
+partGeo.setAttribute('position', new THREE.BufferAttribute(partPos, 3).setUsage(THREE.DynamicDrawUsage));
+partGeo.setAttribute('color', new THREE.BufferAttribute(partCol, 3).setUsage(THREE.DynamicDrawUsage));
+const partSprite = canvasTex(64, 64, (g) => { const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(.4, 'rgba(255,255,255,.6)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); });
+const partPts = new THREE.Points(partGeo, new THREE.PointsMaterial({ size: .32, map: partSprite, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+partPts.frustumCulled = false; scene.add(partPts);
+for (let i = 0; i < PART_N; i++) partPos[i * 3 + 1] = -999;
 function burst(pos, color, n = 14, speed = 4) {
-  const m = new THREE.MeshBasicMaterial({ color, transparent: true });
-  for (let i = 0; i < n; i++) {
-    const p = new THREE.Mesh(partGeo, m); p.position.copy(pos);
-    p.userData.v = new THREE.Vector3(rand(-1, 1), rand(.2, 1.4), rand(-1, 1)).multiplyScalar(speed);
-    p.userData.life = rand(.5, .9); levelGroup.add(p); particles.push(p);
+  tmpC.set(color);
+  for (let k = 0; k < n; k++) {
+    const i = partHead; partHead = (partHead + 1) % PART_N;
+    partPos[i * 3] = pos.x; partPos[i * 3 + 1] = pos.y; partPos[i * 3 + 2] = pos.z;
+    partVel[i * 3] = rand(-1, 1) * speed; partVel[i * 3 + 1] = rand(.2, 1.4) * speed; partVel[i * 3 + 2] = rand(-1, 1) * speed;
+    partBase[i * 3] = tmpC.r; partBase[i * 3 + 1] = tmpC.g; partBase[i * 3 + 2] = tmpC.b;
+    partLife[i] = rand(.5, .9);
   }
+}
+function updateParticles(dt) {
+  for (let i = 0; i < PART_N; i++) {
+    if (partLife[i] <= 0) continue;
+    partLife[i] -= dt;
+    const j = i * 3;
+    partVel[j + 1] -= 9 * dt;
+    partPos[j] += partVel[j] * dt; partPos[j + 1] += partVel[j + 1] * dt; partPos[j + 2] += partVel[j + 2] * dt;
+    const f = Math.max(0, Math.min(1, partLife[i] * 2)); // محو شدن با تیره شدن رنگ در حالت جمعی
+    partCol[j] = partBase[j] * f; partCol[j + 1] = partBase[j + 1] * f; partCol[j + 2] = partBase[j + 2] * f;
+    if (partLife[i] <= 0) partPos[j + 1] = -999;
+  }
+  partGeo.attributes.position.needsUpdate = true; partGeo.attributes.color.needsUpdate = true;
 }
 function fountain(pos) {
   const g = new THREE.Group(); g.position.copy(pos); levelGroup.add(g);
@@ -486,11 +686,13 @@ if (isTouch) document.body.classList.add('touch');
 
 addEventListener('keydown', (e) => {
   keys.add(e.code);
-  if (['Space', 'Enter', 'NumpadEnter'].includes(e.code)) {
+  if (['Space', 'Enter', 'NumpadEnter', 'KeyE'].includes(e.code)) {
     e.preventDefault();
     if (S.dialog) advanceDialog();
     else if (e.code === 'Space') doSting();
+    else if ((e.code === 'Enter' || e.code === 'NumpadEnter') && $('overlay').classList.contains('show')) { const b = document.querySelector('#ovBtns .gbtn'); if (b) b.click(); }
   }
+  if (e.code === 'Tab') { e.preventDefault(); if (S.dialog) skipDialog(); }
   if (e.code === 'KeyJ' && !S.dialog) doSting();
   if (e.code === 'Escape' || e.code === 'KeyP') togglePause();
 });
@@ -540,8 +742,10 @@ function updatePlayer(dt) {
   fwd.set(Math.sin(S.camYaw), 0, Math.cos(S.camYaw));
   right.set(-fwd.z, 0, fwd.x);
   move.set(0, 0, 0).addScaledVector(fwd, inp.y).addScaledVector(right, inp.x);
-  const want = move.clone().multiplyScalar(CONFIG.speed);
+  const want = _v4.copy(move).multiplyScalar(CONFIG.speed);
+  const prevSp = P.vel.length();
   P.vel.lerp(want, 1 - Math.exp(-dt * 7));
+  if (P.vel.length() - prevSp > 6 * dt * 7 && S.time - (S.lastWhoosh || 0) > .8) { S.lastWhoosh = S.time; AudioSys.whoosh(.12); }
   if (move.lengthSq() > .01) {
     const h = Math.atan2(move.x, move.z);
     const d = angDiff(h, P.yaw);
@@ -561,7 +765,7 @@ function updatePlayer(dt) {
   if (r > R) { P.pos.x *= R / r; P.pos.z *= R / r; }
 
   const sp = P.vel.length();
-  AudioSys.setWing(clamp(sp / CONFIG.speed, 0, 1), true);
+  AudioSys.setWing(clamp(sp / CONFIG.speed, 0, 1), true, P.bank);
 }
 
 function placeHutch(dt) {
@@ -641,22 +845,23 @@ function killHornet(h, byPlayer) {
   burst(h.group.position, '#ff7a3a', 22, 6);
   if (byPlayer) { addPoints(10); AudioSys.sfx('pop'); }
 }
+const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
 function updateHornets(dt) {
   let near = 99;
   for (const h of hornets) {
     const p = h.group.position;
-    const dv = P.pos.clone().sub(p); dv.y = 0; const dd = dv.length(); near = Math.min(near, dd);
+    const dv = _v1.copy(P.pos).sub(p); dv.y = 0; const dd = dv.length(); near = Math.min(near, dd);
     if (h.stun > 0) {
       h.stun -= dt; p.addScaledVector(h.kb, dt); h.kb.multiplyScalar(.9);
     } else if (dd < 20) {
       dv.normalize();
       // کمی حرکت مارپیچ تا قابل پیش‌بینی نباشند
-      const side = new THREE.Vector3(-dv.z, 0, dv.x).multiplyScalar(Math.sin(S.time * 3 + h.phase) * .5);
+      const side = _v2.set(-dv.z, 0, dv.x).multiplyScalar(Math.sin(S.time * 3 + h.phase) * .5);
       p.addScaledVector(dv.add(side).normalize(), CONFIG.hornetSpeed * dt);
       h.group.rotation.y = Math.atan2(P.pos.x - p.x, P.pos.z - p.z);
       if (dd < 1.3) hurt(p);
     } else {
-      h.wa += rand(-1, 1) * dt; const v = new THREE.Vector3(Math.sin(h.wa), 0, Math.cos(h.wa));
+      h.wa += rand(-1, 1) * dt; const v = _v2.set(Math.sin(h.wa), 0, Math.cos(h.wa));
       p.addScaledVector(v, 2.5 * dt); h.group.rotation.y = h.wa;
       if (Math.hypot(p.x, p.z) > CONFIG.worldR - 3) h.wa += Math.PI;
     }
@@ -693,10 +898,10 @@ function updateNPCs(dt) {
     const talking = !!S.dialog && S.dialog.speakerChar === c;
     let target = null, speed = 0;
     if (c.follow) {
-      const back = new THREE.Vector3(Math.sin(P.yaw), 0, Math.cos(P.yaw)).multiplyScalar(-2.4);
+      const back = _v3.set(Math.sin(P.yaw), 0, Math.cos(P.yaw)).multiplyScalar(-2.4);
       const dd = d2(p, P.pos);
       if (c.crawl && dd > 9) { target = null; c.lost = true; }
-      else { c.lost = false; target = P.pos.clone().add(back); speed = c.crawl ? 5.2 : 8.5; }
+      else { c.lost = false; target = _v4.copy(P.pos).add(back); speed = c.crawl ? 5.2 : 8.5; }
     } else if (c.helperOf) {
       const sp = props[c.helperOf].position;
       const away = sp.clone().sub(P.pos).setY(0).normalize();
@@ -707,7 +912,7 @@ function updateNPCs(dt) {
     }
     c.moving = false;
     if (target && !talking) {
-      const dv = target.clone().sub(p); dv.y = 0; const dd = dv.length();
+      const dv = _v1.copy(target).sub(p); dv.y = 0; const dd = dv.length();
       if (dd > .4) { p.addScaledVector(dv.normalize(), Math.min(speed * dt, dd)); c.group.rotation.y = Math.atan2(dv.x, dv.z); c.moving = true; }
     }
     // در گفتگو یا نزدیکی، رو به هاچ
@@ -737,20 +942,31 @@ function advanceDialog(first = false) {
   if (!first && D.shown < D.full.length) { D.shown = D.full.length; return; }
   D.i++;
   if (D.i >= D.lines.length) {
-    S.dialog = null; $('dialog').classList.remove('show');
+    S.dialog = null; $('dialog').classList.remove('show'); document.body.classList.remove('cine');
     D.res(); return;
   }
   const [who, text] = D.lines[D.i];
   const sp = SPEAKERS[who] || SPEAKERS.nar;
   D.speaker = who; D.full = text; D.shown = 0;
   D.speakerChar = who === 'hutch' ? hutch : (npcs[who] || Object.values(npcs).find((c) => c.id === who) || null);
-  $('dName').textContent = sp.name; $('dPortrait').textContent = sp.icon;
-  $('dPortrait').style.background = who === 'nar' ? '#e8dcc0' : '#ffd84a';
+  $('dName').textContent = sp.name;
+  const port = document.querySelector('.dport');
+  if (PORTRAIT[who]) { port.classList.remove('nar'); $('dImg').src = img(PORTRAIT[who]); }
+  else { port.classList.add('nar'); $('dEmoji').textContent = sp.icon; }
   $('dText').textContent = '';
-  $('dialog').classList.add('show');
+  $('nextLbl').textContent = D.i === D.lines.length - 1 ? 'پایان گفتگو' : 'ادامه';
+  $('dialog').classList.add('show'); document.body.classList.add('cine');
   AudioSys.talk(sp.pitch, Math.min(2.6, text.length * .035));
   if (who === 'bird') AudioSys.sfx('chirp');
 }
+function skipDialog() {
+  const D = S.dialog; if (!D) return;
+  AudioSys.sfx('step');
+  S.dialog = null; $('dialog').classList.remove('show'); document.body.classList.remove('cine');
+  D.res();
+}
+$('nextBtn').addEventListener('pointerdown', (e) => { e.stopPropagation(); AudioSys.init(); advanceDialog(); });
+$('skipBtn').addEventListener('pointerdown', (e) => { e.stopPropagation(); AudioSys.init(); skipDialog(); });
 $('dialog').addEventListener('pointerdown', (e) => { e.stopPropagation(); AudioSys.init(); advanceDialog(); });
 function updateDialog(dt) {
   const D = S.dialog; if (!D) return;
@@ -758,6 +974,8 @@ function updateDialog(dt) {
     D.shown = Math.min(D.full.length, D.shown + dt * 38);
     $('dText').textContent = D.full.slice(0, Math.floor(D.shown));
   }
+  $('nextBtn').classList.toggle('typing', D.shown < D.full.length);
+  $('nextBtn').classList.toggle('pulse', D.shown >= D.full.length);
 }
 
 // =====================================================================
@@ -819,7 +1037,7 @@ async function runStep(st, id) {
   }
   if (id !== S.runId) return;
   if (st.follow && npcs[st.follow]) npcs[st.follow].follow = false;
-  if (st.type !== 'dialog') { addPoints(20); AudioSys.sfx('step'); }
+  if (st.type !== 'dialog') { addPoints(20); AudioSys.sfx('step'); toast('هدف انجام شد  +۲۰'); }
 }
 
 function stepTarget() {
@@ -866,22 +1084,32 @@ function updateStep(dt) {
   if (st.type === 'survive') {
     S.surviveT -= dt; S.spawnT -= dt;
     if (hornets.length < S.surviveMax && S.spawnT <= 0) { spawnHornet(18); S.spawnT = 2.2; }
-    $('objective').textContent = `${st.hint} (${fa(Math.ceil(Math.max(0, S.surviveT)))} ثانیه)`;
+    setQuest(`${st.hint} (${fa(Math.ceil(Math.max(0, S.surviveT)))} ثانیه)`, 1 - Math.max(0, S.surviveT) / st.time);
   }
   if (st.type === 'escort') {
     const n = npcs[st.npc];
-    $('objective').textContent = n.lost ? 'آرام‌تر! کرم کوچولو جا ماند؛ برگرد پیشش' : st.hint;
+    setQuest(n.lost ? 'آرام‌تر! کرم کوچولو جا ماند؛ برگرد پیشش' : st.hint, -1);
   }
 }
 
+let lastObj = '', lastProg = -1;
 function setObjective(st) {
-  const el = $('objective');
-  if (st.type === 'dialog') { el.style.visibility = 'hidden'; return; }
-  el.style.visibility = 'visible';
-  let t = st.hint || '';
-  if (st.type === 'collect') t += ` (${fa(S.collected || 0)}/${fa(st.count)})`;
-  if (st.type === 'break') t += ` (${fa(S.broken || 0)}/${fa(st.count)})`;
-  el.textContent = t;
+  const q = $('quest');
+  if (st.type === 'dialog') { q.classList.add('hidden'); return; }
+  q.classList.remove('hidden');
+  let t = st.hint || '', prog = -1;
+  if (st.type === 'collect') { t += ` (${fa(S.collected || 0)}/${fa(st.count)})`; prog = (S.collected || 0) / st.count; }
+  if (st.type === 'break') { t += ` (${fa(S.broken || 0)}/${fa(st.count)})`; prog = (S.broken || 0) / st.count; }
+  setQuest(t, prog);
+}
+function setQuest(t, prog) {
+  if (t !== lastObj) { $('objective').textContent = t; lastObj = t; }
+  if (prog !== lastProg) { lastProg = prog; $('qbar').style.display = prog < 0 ? 'none' : 'block'; if (prog >= 0) $('qfill').style.width = (clamp(prog, 0, 1) * 100) + '%'; }
+}
+let toastT = 0;
+function toast(text) {
+  $('toastText').textContent = text; $('toast').classList.add('show');
+  clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('show'), 1600);
 }
 
 // =====================================================================
@@ -902,7 +1130,7 @@ function updateItems(dt) {
   for (const b of breakables) {
     if (b.shake > 0) { b.shake -= dt; b.obj.rotation.z = Math.sin(S.time * 60) * .12 * (b.shake / .3); }
   }
-  if (S.step?.type === 'break') setObjective(S.step);
+  if (S.step?.type === 'break' && S.broken !== S._lb) { S._lb = S.broken; setObjective(S.step); }
 }
 
 function updateEnv(dt) {
@@ -915,13 +1143,7 @@ function updateEnv(dt) {
   } else AudioSys.setWind(0);
   // باران و رعد
   if (rainPts) {
-    const pa = rainPts.geometry.attributes.position;
-    for (let i = 0; i < pa.count; i++) {
-      let y = pa.getY(i) - 32 * dt;
-      if (y < 0) { y = 30; pa.setX(i, P.pos.x + rand(-35, 35)); pa.setZ(i, P.pos.z + rand(-35, 35)); }
-      pa.setY(i, y);
-    }
-    pa.needsUpdate = true;
+    rainPts.position.set(P.pos.x, -((S.time * 26) % 28), P.pos.z);
     AudioSys.setRain(1);
     S.thunderT -= dt;
     if (S.thunderT <= 0) {
@@ -934,12 +1156,12 @@ function updateEnv(dt) {
   // سرما در شب
   const cb = $('coldBar');
   if (E.cold && !S.paused && !S.dialog) {
-    cb.style.display = 'block';
+    if (cb.style.display !== 'block') cb.style.display = 'block';
     const warm = lanterns.some((l) => d2(P.pos, l.position) < 7);
     S.cold = clamp(S.cold + (warm ? -35 : 6.5) * dt, 0, 100);
-    $('coldFill').style.width = S.cold + '%';
+    const cw = Math.round(S.cold); if (cw !== S._cw) { S._cw = cw; $('coldFill').style.width = cw + '%'; }
     if (S.cold >= 100) { S.cold = 45; hurt(null); }
-  } else if (!E.cold) cb.style.display = 'none';
+  } else if (!E.cold && cb.style.display !== 'none') cb.style.display = 'none';
   // انیمیشن نورهای شب‌تاب
   lanterns.forEach((l) => {
     const f = l.userData.flies; if (!f) return;
@@ -950,20 +1172,14 @@ function updateEnv(dt) {
     for (let i = 0; i < pa.count; i++) { pa.setY(i, b[i * 3 + 1] + Math.sin(S.time * 1.5 + i) * .5); pa.setX(i, b[i * 3] + Math.sin(S.time * .7 + i * 2) * .8); }
     pa.needsUpdate = true;
   }
-  clouds.forEach((c) => { c.position.x += dt * 1.5; if (c.position.x > 140) c.position.x = -140; });
-  // ذرات و فواره
-  for (const p of [...particles]) {
-    if (p.userData.fountain) {
-      const pd = p.userData.pond; if (pd.scale.x < 1) pd.scale.setScalar(Math.min(1, pd.scale.x + dt * .6));
-      if (Math.random() < .5) burst(p.position.clone().setY(p.position.y + .3), '#8fd3ff', 1, 3);
-      continue;
-    }
-    p.userData.life -= dt;
-    p.userData.v.y -= 9 * dt;
-    p.position.addScaledVector(p.userData.v, dt);
-    p.material.opacity = clamp(p.userData.life * 2, 0, 1);
-    if (p.userData.life <= 0) { levelGroup.remove(p); particles.splice(particles.indexOf(p), 1); }
+  clouds.forEach((c) => { c.rotation.y += dt * .004; });
+  WIND.uTime.value = S.time; WIND.uStrength.value = E.wind ? .22 + Math.max(0, Math.sin(S.time * .6)) * .25 : .1;
+  // فواره‌ی چشمه
+  for (const p of particles) {
+    const pd = p.userData.pond; if (pd.scale.x < 1) pd.scale.setScalar(Math.min(1, pd.scale.x + dt * .6));
+    if (Math.random() < .5) { tmpP.copy(p.position); tmpP.y += .3; burst(tmpP, '#8fd3ff', 1, 3); }
   }
+  updateParticles(dt);
   // نور خورشید و سایه به دنبال هاچ
   sun.position.set(P.pos.x + 25, P.pos.y + 45, P.pos.z + 18);
   sun.target.position.copy(P.pos);
@@ -1005,10 +1221,10 @@ function updateCamera(dt) {
   }
   let dist = 7.5, hgt = 3.4;
   if (S.dialog) { dist = 5.5; hgt = 2.4; }
-  const f = new THREE.Vector3(Math.sin(S.camYaw), 0, Math.cos(S.camYaw));
-  const desired = P.pos.clone().addScaledVector(f, -dist); desired.y = Math.max(P.pos.y + hgt, groundH(desired.x, desired.z) + 1);
+  const f = _v1.set(Math.sin(S.camYaw), 0, Math.cos(S.camYaw));
+  const desired = _v2.copy(P.pos).addScaledVector(f, -dist); desired.y = Math.max(P.pos.y + hgt, groundH(desired.x, desired.z) + 1);
   camera.position.lerp(desired, 1 - Math.exp(-dt * 5));
-  const look = P.pos.clone().addScaledVector(f, 2); look.y += .8;
+  const look = _v3.copy(P.pos).addScaledVector(f, 2); look.y += .8;
   camera.lookAt(look);
 }
 
@@ -1016,27 +1232,38 @@ function updateCamera(dt) {
 // رابط کاربری: HUD، منو، شروع/پایان فصل
 // =====================================================================
 function updateHUD() {
-  $('hearts').textContent = '❤️'.repeat(Math.max(0, S.hearts)) + '🤍'.repeat(Math.max(0, CONFIG.maxHearts - S.hearts));
+  let h = ''; for (let i = 0; i < CONFIG.maxHearts; i++) h += `<span class="${i < S.hearts ? '' : 'off'}">❤️</span>`;
+  $('hearts').innerHTML = h;
   $('points').textContent = fa(S.points);
 }
-function showOverlay(title, html, buttons) {
+function showOverlay(title, html, buttons, extra = {}) {
   $('ovTitle').textContent = title; $('ovText').innerHTML = html;
+  $('ovHero').innerHTML = (extra.hero || []).map((k, i) => `<img src="${img(k)}" class="${i === (extra.big ?? -1) ? 'big' : ''}" alt="">`).join('');
   const box = $('ovBtns'); box.innerHTML = '';
-  buttons.forEach((b) => {
-    const el = document.createElement('button'); el.textContent = b.label; if (b.cls) el.className = b.cls;
-    el.addEventListener('click', () => { AudioSys.init(); b.fn(); }); box.appendChild(el);
+  buttons.forEach((b, i) => {
+    const el = document.createElement('button'); el.className = 'gbtn ' + (b.cls || (i === 0 ? 'gold pulse' : 'dark'));
+    el.innerHTML = b.label + (i === 0 && !isTouch ? ' <kbd>Enter</kbd>' : '');
+    el.addEventListener('click', () => { AudioSys.init(); AudioSys.sfx('ui'); b.fn(); }); box.appendChild(el);
   });
+  const grid = $('ovGrid'); grid.innerHTML = '';
+  (extra.grid || []).forEach((g) => {
+    const el = document.createElement('button'); el.className = 'chap ' + (g.cls || ''); el.innerHTML = `<b>${g.n}</b>${g.label}`;
+    el.addEventListener('click', () => { AudioSys.init(); AudioSys.sfx('ui'); g.fn(); }); grid.appendChild(el);
+  });
+  $('ovKeys').innerHTML = extra.keys ? (isTouch
+    ? '<span>🕹 جوی‌استیک: پرواز</span><span>⚡ دکمه‌ی نیش</span><span>👆 کشیدن روی صفحه: چرخش دوربین</span><span>💬 لمس کادر: ادامه‌ی گفتگو</span>'
+    : '<span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> پرواز</span><span><kbd>Space</kbd> نیش</span><span><kbd>Enter</kbd>/<kbd>E</kbd> ادامه‌ی گفتگو</span><span><kbd>Tab</kbd> رد کردن گفتگو</span><span><kbd>Esc</kbd> توقف</span><span>🖱 کشیدن: چرخش دوربین</span>') : '';
   $('overlay').classList.add('show'); S.paused = true;
 }
 function hideOverlay() { $('overlay').classList.remove('show'); }
 
 function showMenu() {
-  S.runId++; S.waiters = []; S.dialog = null; $('dialog').classList.remove('show');
+  S.runId++; S.waiters = []; S.dialog = null; $('dialog').classList.remove('show'); document.body.classList.remove('cine');
   const btns = [{ label: unlocked > 1 ? '▶ ادامه‌ی داستان' : '▶ شروع داستان', fn: () => openLevel(Math.min(unlocked, LEVELS.length) - 1) }];
-  LEVELS.forEach((L, i) => btns.push({ label: `${fa(L.ch)}. ${L.name}`, cls: 'sec' + (i < unlocked ? '' : ' lock'), fn: () => openLevel(i) }));
+  const grid = LEVELS.map((L, i) => ({ n: fa(L.ch), label: L.name, cls: i < unlocked - 1 ? 'done' : (i < unlocked ? '' : 'lock'), fn: () => openLevel(i) }));
   showOverlay('هاچ زنبور عسل: سفر زنبور کوچک',
-    'هاچ در روز حمله به کندو از مادرش جدا شده است. با او در ۱۰ فصل سفر کن، به دوستانش کمک کن و مادرش را پیدا کن.<br>' +
-    '<span class="small">حرکت: W A S D یا جهت‌ها | نیش: Space یا J | ادامه‌ی گفتگو: Enter<br>موبایل: جوی‌استیک، دکمه‌ی نیش، کشیدن انگشت روی صفحه برای چرخاندن دوربین</span>', btns);
+    'هاچ در روز حمله‌ی زنبورهای سرخ از مادرش جدا شده است. با او در <b>۱۰ فصل</b> سفر کن، به دوستانش کمک کن و مادرش را پیدا کن.', btns,
+    { hero: ['oldbee', 'mother', 'hutch', 'ant', 'bird'], big: 2, grid, keys: true });
 }
 
 function openLevel(i) {
@@ -1052,9 +1279,12 @@ function openLevel(i) {
   S.hearts = CONFIG.maxHearts; S.inv = 0; S.cold = 0; S.surviveMax = 0; updateHUD();
   for (let k = 0; k < L.hornets; k++) spawnHornet(25);
   $('chapter').textContent = `فصل ${fa(L.ch)}: ${L.name}`;
-  $('objective').style.visibility = 'hidden';
+  $('quest').classList.add('hidden');
   AudioSys.setMood(S.env.mood);
-  showOverlay(`فصل ${fa(L.ch)} | ${L.name}`, L.intro, [{ label: '🐝 پرواز!', fn: () => { hideOverlay(); S.paused = false; runLevel(i); } }, { label: 'منو', cls: 'sec', fn: showMenu }]);
+  AudioSys.setAmbient(S.env.night ? 'crickets' : L.env === 'forest' ? 'forest' : (S.env.rain || L.env === 'alarm') ? null : 'birds');
+  const hero = ['hutch', ...[...new Set(L.npcs.map((n) => PORTRAIT[n.kind === 'bee' ? 'bee' : n.kind === 'oldbee' ? 'old' : n.kind === 'caterpillar' ? 'cat' : n.kind === 'beetle' ? (n.color && n.color !== '#3fae5a' ? 'beetle2' : 'beetle') : n.kind]).filter(Boolean))].slice(0, 3)];
+  if (L.hornets || L.steps.some((s) => s.type === 'survive')) hero.push('wasp');
+  showOverlay(`فصل ${fa(L.ch)}  ·  ${L.name}`, L.intro, [{ label: '🐝 پرواز!', fn: () => { hideOverlay(); S.paused = false; runLevel(i); } }, { label: '☰ منو', fn: showMenu }], { hero, big: 0 });
 }
 
 function levelComplete() {
@@ -1065,20 +1295,20 @@ function levelComplete() {
   unlocked = Math.max(unlocked, next + 1);
   try { localStorage.setItem('hutch3d_unlocked', unlocked); } catch (e) { /* */ }
   showOverlay(`🌼 فصل ${fa(LEVELS[S.level].ch)} تمام شد!`, `امتیاز تو: <b>${fa(S.points)}</b><br>فصل بعد: «${LEVELS[next].name}»`,
-    [{ label: 'فصل بعد ▶', fn: () => openLevel(next) }, { label: 'منو', cls: 'sec', fn: showMenu }]);
+    [{ label: 'فصل بعد ▶', fn: () => openLevel(next) }, { label: '☰ منو', fn: showMenu }], { hero: ['hutch'] });
 }
 function finale() {
   AudioSys.setMood('finale');
   unlocked = LEVELS.length; try { localStorage.setItem('hutch3d_unlocked', unlocked); } catch (e) { /* */ }
   showOverlay('💛 پایان: خانه‌ای از جنس مهربانی',
     `هاچ مادرش را پیدا کرد. از آن روز، هر وقت زنبور کوچکی راهش را گم می‌کرد، هاچ سفر خودش را به یاد می‌آورد و به کمکش پرواز می‌کرد.<br><br>امتیاز نهایی: <b>${fa(S.points)}</b>`,
-    [{ label: 'دوباره از اول', fn: () => { S.points = 0; openLevel(0); } }, { label: 'منو', cls: 'sec', fn: showMenu }]);
+    [{ label: '↻ دوباره از اول', fn: () => { S.points = 0; openLevel(0); } }, { label: '☰ منو', fn: showMenu }], { hero: ['mother', 'hutch'], big: 1 });
 }
 function gameOver() {
   AudioSys.sfx('lose');
   S.runId++; S.waiters = [];
   showOverlay('اوه! هاچ خسته شد 😢', 'نگران نباش؛ هیچ طوفانی همیشگی نیست. دوباره امتحان کن!',
-    [{ label: '↻ دوباره', fn: () => openLevel(S.level) }, { label: 'منو', cls: 'sec', fn: showMenu }]);
+    [{ label: '↻ دوباره', fn: () => openLevel(S.level) }, { label: '☰ منو', fn: showMenu }], { hero: ['hutch'] });
 }
 function togglePause() {
   if ($('overlay').classList.contains('show')) {
@@ -1086,11 +1316,11 @@ function togglePause() {
     return;
   }
   S.pausedByUser = true;
-  showOverlay('⏸ توقف', 'بازی متوقف شد.', [
-    { label: 'ادامه', fn: () => { S.pausedByUser = false; hideOverlay(); S.paused = false; } },
-    { label: 'شروع دوباره‌ی فصل', cls: 'sec', fn: () => { S.pausedByUser = false; openLevel(S.level); } },
-    { label: 'منو', cls: 'sec', fn: () => { S.pausedByUser = false; showMenu(); } },
-  ]);
+  showOverlay('⏸ توقف', `فصل ${fa(LEVELS[S.level].ch)}: ${LEVELS[S.level].name}`, [
+    { label: '▶ ادامه', fn: () => { S.pausedByUser = false; hideOverlay(); S.paused = false; } },
+    { label: '↻ شروع دوباره‌ی فصل', fn: () => { S.pausedByUser = false; openLevel(S.level); } },
+    { label: '☰ منو', fn: () => { S.pausedByUser = false; showMenu(); } },
+  ], { keys: true });
 }
 $('pauseBtn').addEventListener('click', togglePause);
 $('muteBtn').addEventListener('click', () => { AudioSys.init(); $('muteBtn').textContent = AudioSys.toggleMute() ? '🔇' : '🔊'; });
@@ -1098,10 +1328,49 @@ $('muteBtn').addEventListener('click', () => { AudioSys.init(); $('muteBtn').tex
 // =====================================================================
 // حلقه‌ی اصلی
 // =====================================================================
+// ---------- نقشه‌ی کوچک (هر ۱۰۰ میلی‌ثانیه) ----------
+const mm = $('minimap'), mg = mm.getContext('2d'); let mmT = 0;
+function drawMinimap(dt) {
+  mmT -= dt; if (mmT > 0 || S.paused) return; mmT = .1;
+  const W = 120, c = W / 2, sc = c / 34;
+  mg.clearRect(0, 0, W, W);
+  mg.save(); mg.beginPath(); mg.arc(c, c, c - 1, 0, 6.28); mg.clip();
+  mg.translate(c, c); mg.rotate(S.camYaw - Math.PI); // بالای نقشه = جهت دوربین
+  const P2 = (x, z) => [-(x - P.pos.x) * sc, -(z - P.pos.z) * sc];
+  mg.strokeStyle = 'rgba(255,230,150,.35)'; mg.lineWidth = 2; mg.beginPath(); { const [x, y] = P2(0, 0); mg.arc(x, y, CONFIG.worldR * sc, 0, 6.28); } mg.stroke();
+  for (const id in npcs) { const n = npcs[id]; if (n.hidden) continue; const [x, y] = P2(n.group.position.x, n.group.position.z); mg.fillStyle = '#7fd4ff'; mg.beginPath(); mg.arc(x, y, 3, 0, 6.28); mg.fill(); }
+  for (const h of hornets) { const [x, y] = P2(h.group.position.x, h.group.position.z); mg.fillStyle = '#ff4a2a'; mg.beginPath(); mg.arc(x, y, 3.2, 0, 6.28); mg.fill(); }
+  const t = stepTarget();
+  if (t) {
+    let [x, y] = P2(t.x, t.z); const d = Math.hypot(x, y), R = c - 9; if (d > R) { x *= R / d; y *= R / d; }
+    mg.fillStyle = '#ffd400'; mg.strokeStyle = '#5a3a00'; mg.lineWidth = 1.5; mg.beginPath();
+    for (let k = 0; k < 10; k++) { const a = k / 10 * 6.28, r = k % 2 ? 3 : 7; mg.lineTo(x + Math.sin(a) * r, y - Math.cos(a) * r); }
+    mg.closePath(); mg.fill(); mg.stroke();
+  }
+  mg.restore();
+  // هاچ در مرکز، رو به جهت پروازش
+  mg.save(); mg.translate(c, c); mg.rotate(-(P.yaw - S.camYaw));
+  mg.fillStyle = '#ffcb1f'; mg.strokeStyle = '#000'; mg.lineWidth = 1.5; mg.beginPath(); mg.moveTo(0, -8); mg.lineTo(6, 6); mg.lineTo(0, 3); mg.lineTo(-6, 6); mg.closePath(); mg.fill(); mg.stroke();
+  mg.restore();
+}
+
+// ---------- کیفیت پویا: هر ۲ ثانیه سرعت فریم بررسی می‌شود ----------
+function perfTick(raw) {
+  if (S.paused) return;
+  PERF.acc += raw; PERF.frames++;
+  if (PERF.acc < 2) return;
+  const fps = PERF.frames / PERF.acc; PERF.acc = 0; PERF.frames = 0; PERF.fps = fps;
+  if (fps < 45 && PERF.pr > .75) { PERF.pr = Math.max(.75, PERF.pr - .25); renderer.setPixelRatio(PERF.pr); }
+  else if (fps < 36 && !PERF.low) { PERF.low = true; sun.castShadow = false; }
+  else if (fps > 58 && PERF.pr < PERF.maxPR) { PERF.pr = Math.min(PERF.maxPR, PERF.pr + .25); renderer.setPixelRatio(PERF.pr); }
+}
+
 const clock = new THREE.Clock();
 function loop() {
   requestAnimationFrame(loop);
-  const dt = Math.min(clock.getDelta(), .05);
+  const raw = clock.getDelta();
+  const dt = Math.min(raw, .05);
+  perfTick(raw);
   S.time += dt;
   const active = !S.paused && !S.dialog;
   if (active) {
@@ -1118,7 +1387,8 @@ function loop() {
     AudioSys.setWing(.1, !!S.dialog || !$('overlay').classList.contains('show'));
     if (!active) AudioSys.setHornet(0);
   }
-  $('cool').style.height = (S.stingCd / CONFIG.stingCooldown * 100) + '%';
+  const ch = Math.round(S.stingCd / CONFIG.stingCooldown * 20); if (ch !== S._ch) { S._ch = ch; $('cool').style.height = (ch * 5) + '%'; }
+  drawMinimap(dt);
   placeHutch(dt);
   updateNPCs(dt);
   updateDialog(dt);
@@ -1134,9 +1404,8 @@ function openLevelPreview() {
   buildLevel(LEVELS[0]);
   P.pos.set(0, 0, 8); P.yaw = Math.PI; S.camYaw = Math.PI;
   AudioSys.setMood('happy');
+  updateHUD(); $('quest').classList.add('hidden');
   showMenu();
   loop();
 }
 
-// ابزار اشکال‌زدایی در کنسول مرورگر
-window.__hutch = { S, P, openLevel, LEVELS, npcs: () => npcs, props: () => props, stepTarget, items: () => items, breakables: () => breakables };

@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#1b1410" />
+  <title>هاچ زنبور عسل — سفر زنبور کوچک (داستانی)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;700;900&display=swap" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <canvas id="c"></canvas>
+
+  <!-- ===== HUD ===== -->
+  <div id="hud" class="hidden">
+    <div id="quest">
+      <div class="q-head"><span id="qch" class="q-ch">فصل ۱</span><span id="qname" class="q-name"></span></div>
+      <div class="q-body"><span id="qicon" class="q-icon">🎯</span><span id="qtext" class="q-text"></span></div>
+      <div class="q-foot"><div class="q-bar"><i id="qbar"></i></div><span id="qprog" class="q-prog"></span></div>
+    </div>
+    <div id="cold" class="hidden">
+      <span class="cold-lbl">❄️ سرما</span>
+      <div class="q-bar cold-bar"><i id="coldbar"></i></div>
+    </div>
+    <div id="topbar">
+      <div id="hearts"></div>
+      <button id="btnMute" class="ibtn" aria-label="صدا">🔊</button>
+      <button id="btnPause" class="ibtn" aria-label="توقف">⏸</button>
+    </div>
+  </div>
+
+  <!-- ===== touch controls ===== -->
+  <button id="btnSting" class="hidden" aria-label="نیش"><span>نیش</span></button>
+  <button id="btnTalk" class="hidden" aria-label="گفتگو">💬</button>
+
+  <!-- ===== dialog ===== -->
+  <div id="dlg" class="hidden">
+    <div id="dlgBox" class="dlg-box">
+      <div class="dlg-portrait"><img id="dlgImg" alt="" /><span id="dlgIcon">📖</span></div>
+      <div class="dlg-main">
+        <div id="dlgName" class="dlg-name">راوی</div>
+        <div id="dlgText" class="dlg-text"></div>
+        <div class="dlg-actions">
+          <span id="dlgCount" class="dlg-count"></span>
+          <button id="dlgNext" class="gbtn pulse">▶ ادامه <kbd>Enter</kbd><kbd>A</kbd></button>
+        </div>
+      </div>
+      <button id="dlgSkip" class="gbtn alt small">⏩ رد کردن</button>
+    </div>
+  </div>
+
+  <!-- ===== screens ===== -->
+  <div id="scrLoading" class="screen">
+    <div class="panel center"><div class="big-title">هاچ زنبور عسل</div><p>در حال بارگذاری… <span id="loadPct">۰</span>٪</p></div>
+  </div>
+
+  <div id="scrMenu" class="screen hidden">
+    <div class="menu-wrap">
+      <div class="logo">
+        <div class="big-title">هاچ زنبور عسل</div>
+        <div class="sub-title">سفر زنبور کوچک — نسخه‌ی داستانی</div>
+      </div>
+      <img class="menu-hutch" src="assets/hutch.png" alt="هاچ" />
+      <div class="menu-btns">
+        <button id="mPlay" class="gbtn big">▶ <span id="mPlayLbl">شروع ماجرا</span></button>
+        <button id="mSelect" class="gbtn alt">📜 انتخاب فصل</button>
+        <button id="mHelp" class="gbtn alt">🎮 راهنما</button>
+        <button id="mMute" class="gbtn alt">🔊 صدا: روشن</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="scrSelect" class="screen hidden">
+    <div class="panel wide">
+      <div class="p-title">📜 انتخاب فصل</div>
+      <div id="chapGrid" class="chap-grid"></div>
+      <div class="row"><button class="gbtn alt back">↩ بازگشت</button></div>
+    </div>
+  </div>
+
+  <div id="scrHelp" class="screen hidden">
+    <div class="panel">
+      <div class="p-title">🎮 راهنما</div>
+      <ul class="help">
+        <li><span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / <kbd>←</kbd><kbd>↑</kbd><kbd>→</kbd><kbd>↓</kbd></span><span>پرواز به هر طرف</span></li>
+        <li><span class="keys"><kbd>Space</kbd></span><span>نیش زدن</span></li>
+        <li><span class="keys"><kbd>E</kbd></span><span>گفتگو (نزدیک شدن هم کافی است)</span></li>
+        <li><span class="keys"><kbd>Enter</kbd></span><span>ادامه‌ی گفتگو</span></li>
+        <li><span class="keys"><kbd>Esc</kbd></span><span>توقف بازی</span></li>
+        <li><span class="keys"><kbd>📱</kbd></span><span>در گوشی: انگشتت را روی صفحه بکش تا هاچ پرواز کند؛ دکمه‌ی «نیش» برای نیش زدن</span></li>
+        <li><span class="keys"><kbd>➜</kbd></span><span>پیکان طلایی همیشه هدف بعدی را نشان می‌دهد</span></li>
+        <li><span class="keys"><kbd>❤</kbd></span><span>هر زنبور سرخ با دو نیش فرار می‌کند. سه قلب داری!</span></li>
+      </ul>
+      <div class="row"><button class="gbtn alt back">↩ بازگشت</button></div>
+    </div>
+  </div>
+
+  <div id="scrIntro" class="screen hidden cine">
+    <div class="bars top"></div><div class="bars bottom"></div>
+    <div class="intro-card">
+      <div id="inCh" class="in-ch">فصل ۱</div>
+      <div id="inName" class="in-name"></div>
+      <div class="in-line"></div>
+      <p id="inText" class="in-text"></p>
+      <button id="inGo" class="gbtn big pulse">شروع ▶ <kbd>Enter</kbd></button>
+    </div>
+  </div>
+
+  <div id="scrPause" class="screen hidden dim">
+    <div class="panel center">
+      <div class="p-title">⏸ توقف</div>
+      <div class="col">
+        <button id="pResume" class="gbtn big">▶ ادامه</button>
+        <button id="pRestart" class="gbtn alt">↻ شروع دوباره</button>
+        <button id="pMenu" class="gbtn alt">🏠 منو</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="scrComplete" class="screen hidden dim">
+    <div class="banner">
+      <div class="ban-stars">★ ★ ★</div>
+      <div id="cTitle" class="ban-title">فصل ۱ کامل شد!</div>
+      <div id="cName" class="ban-sub"></div>
+      <div class="col">
+        <button id="cNext" class="gbtn big pulse">فصل بعد ▶ <kbd>Enter</kbd></button>
+        <button id="cMenu" class="gbtn alt">🏠 منو</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="scrDead" class="screen hidden dim">
+    <div class="panel center">
+      <div class="p-title red">آخ! هاچ خسته شد</div>
+      <p>نگران نباش؛ از همین‌جا دوباره ادامه بده.</p>
+      <div class="col">
+        <button id="dRetry" class="gbtn big">↻ ادامه از همین‌جا</button>
+        <button id="dMenu" class="gbtn alt">🏠 منو</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="scrEnding" class="screen hidden">
+    <div class="ending">
+      <div class="big-title">پایان سفر</div>
+      <div class="end-pair"><img src="assets/mother.png" alt="ملکه" class="end-mom" /><span class="end-heart">❤</span><img src="assets/hutch.png" alt="هاچ" class="end-hutch" /></div>
+      <p class="moral">خانه جایی است که کسی منتظرت است و از برگشتنت خوشحال می‌شود. و خانه را می‌شود در مهربانی همسفران هم پیدا کرد.</p>
+      <div class="lessons">
+        <span>🐜 کمک به دیگران</span><span>🐦 کمک خواستن ضعف نیست</span><span>🪲 همکاری به‌جای دعوا</span><span>🌙 امید در شب‌های سخت</span>
+      </div>
+      <p class="moral small">هاچ مادرش را پیدا کرد، اما چیز دیگری هم به دست آورد: قلبی صبور، نگاهی مهربان‌تر و امیدی قوی‌تر.</p>
+      <div class="row"><button id="eMenu" class="gbtn big">🏠 منوی اصلی</button></div>
+    </div>
+  </div>
+
+  <div id="toasts"></div>
+
+  <script src="levels.js"></script>
+  <script src="audio.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
