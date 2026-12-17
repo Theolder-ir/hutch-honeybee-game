@@ -312,14 +312,15 @@
     else if (S.mode === 'dead') retry();
   }
   function onPause() {
-    if (S.mode === 'play') pause();
+    if (S.mode === 'play' || S.mode === 'dialog') pause();
     else if (S.mode === 'paused') resume();
     else if (S.mode === 'select' || S.mode === 'help') toMenu();
   }
   cv.addEventListener('pointerdown', function (e) {
     gesture(); if (e.pointerType === 'touch') setTouch();
-    if (S.mode === 'dialog') { advance(); return; }
     if (S.mode !== 'play') return;
+    // Keep steering with the same finger until it releases or cancels.
+    if (joy.on && e.pointerId !== joy.id) { e.preventDefault(); return; }
     if (e.pointerType === 'mouse' && e.button === 0 && !isTouch) { /* mouse: drag to fly too */ }
     joy.on = true; joy.id = e.pointerId; joy.ox = joy.x = e.clientX; joy.oy = joy.y = e.clientY; joy.dx = joy.dy = 0;
     try { cv.setPointerCapture(e.pointerId); } catch (er) {}
@@ -1148,8 +1149,17 @@
   function showEnding() {
     S.mode = 'ending'; S.L = null; hide('hud'); only('scrEnding'); touchUI(); AU.setMood('ending'); AU.setRain(0, 0);
   }
-  function pause() { if (S.mode !== 'play') return; S.mode = 'paused'; only('scrPause'); touchUI(); joy.on = false; }
-  function resume() { if (S.mode !== 'paused') return; only(null); S.mode = 'play'; touchUI(); }
+  var pausedFrom = 'play';
+  function pause() {
+    if (S.mode !== 'play' && S.mode !== 'dialog') return;
+    pausedFrom = S.mode; S.mode = 'paused'; hide('dlg'); only('scrPause'); touchUI(); joy.on = false;
+  }
+  function resume() {
+    if (S.mode !== 'paused') return;
+    only(null); S.mode = pausedFrom;
+    if (S.mode === 'dialog') show('dlg');
+    touchUI();
+  }
   function retry() {
     if (S.mode !== 'dead') return;
     S.hearts = 3; P.inv = 2.5; S.cold = Math.min(S.cold, 40); hudDirty = true;
@@ -1173,7 +1183,7 @@
   bind('dRetry', retry);
   bind('dMenu', toMenu);
   bind('eMenu', toMenu);
-  bind('btnPause', function () { if (S.mode === 'play') pause(); else if (S.mode === 'paused') resume(); });
+  bind('btnPause', onPause);
   bind('btnMute', function () { AU.setMuted(!AU.muted); syncMute(); });
   $('dlgNext').addEventListener('click', function (e) { e.stopPropagation(); });
   function syncMute() { $('btnMute').textContent = AU.muted ? '🔇' : '🔊'; $('mMute').textContent = AU.muted ? '🔇 صدا: خاموش' : '🔊 صدا: روشن'; }
